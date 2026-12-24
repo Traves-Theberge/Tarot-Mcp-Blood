@@ -1,0 +1,129 @@
+/// Records a server's replies, or compares them with the recordings.
+///
+///     tarot-parity record DIR PART COMMAND...
+///     tarot-parity check DIR PART COMMAND...
+///     tarot-parity stress COMMAND...
+///
+/// PART is `stdio`, `http` or `config`, or `spoiled-stdio-N` or `spoiled-http-N`: cases with random mistakes, the same ones for
+/// the same number N. COMMAND starts the server. DIR holds one text file for each part.
+/// `stress` doesn't compare: it loads one server with many, slow and vanishing clients, and checks its replies and memory.
+///
+/// What is not compared, and why:
+/// - The cards of a successful draw: they are random. Checked instead: how many there are, that none repeats, that each
+///   name, URI and reversed flag belong together, that 78 cards are all upright only without reversals, and that the
+///   text is laid out as the reference does it.
+/// - The HTTP `Date`: only that it has the right form and is the current time.
+/// - The port, which may differ: shown as `<PORT>`.
+/// - A failure to start that isn't a configuration error: only its first line, because a stack trace follows.
+/// - Warnings that Node itself prints to stderr.
+/// - The `Content-Length` of a draw, except that it must be the length of the body.
+/// - Where one HTTP chunk or network packet ends and the next begins. Whether a reply is chunked is compared.
+/// Lines over 4 KB are recorded as their start, length and SHA-256.
+namespace parity
+
+const SECOND: u64 = 1000000000
+const PORT: u16 = 18787
+/// Another one, so that the parts can run at the same time.
+const CONFIG_PORT: u16 = 18788
+
+/// What a server did in one case.
+pub struct Record { pub name: str, pub text: str }
+
+@derive(Copy)
+struct Usage {}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { run(std.os.args())? } catch {
+            Usage {} => complain("usage: tarot-parity stress COMMAND... or tarot-parity record|check DIR stdio|http|config|spoiled-stdio-N|spoiled-http-N COMMAND..."),
+            std.sys.IoError { kind, path } => complain("$kind: $path"),
+            std.Malformed { .. } => complain("the recordings are not text"),
+        }
+    }
+}
+
+priv fn complain(why: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("tarot-parity: $why")
+    2
+}
+
+priv fn run(args: Vec<str>) -> u8
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net } fails { Usage, std.sys.IoError, std.Malformed } {
+    if args.len() > 1 && args[0] == "stress" { return run_stress(args.slice(1, args.len()))? }
+    if args.len() < 4 { fail Usage {} }
+    let command = args.slice(3, args.len())
+    let got = match args[2] {
+        "stdio" => run_stdio(command)?,
+        "http" => run_http(command)?,
+        "config" => run_config(command)?,
+        part => if part.starts_with("spoiled-stdio-") { run_messages(command, spoiled_messages(seed_of(part)?))? } else if part.starts_with("spoiled-http-") { run_exchanges(command, spoiled_exchanges(seed_of(part)?))? } else { fail Usage {} },
+    }
+    let file = "${args[1]}/${args[2]}.txt"
+    match args[0] {
+        "record" => {
+            let out = std.bytes.Bytes.new()
+            for r in got { out.push_str("$MARK${one_line(r.name)}\n${r.text}\n") }
+            std.sys.Fs.make_dir_all(args[1])?
+            std.sys.Fs.write(file, out.into_vec())?
+            std.sys.Stdio.write_out("${args[2]}: recorded ${got.len()} cases\n")?
+            0
+        },
+        "check" => compare(args[2], read_records(std.sys.Fs.read_text(file)?), got)?,
+        _ => fail Usage {},
+    }
+}
+
+priv fn seed_of(part: str) -> u64 fails { Usage } { (try std.text.parse_u64(part.split("-")[2])).ok() ?? fail Usage {} }
+
+/// Starts each case in a recording.
+const MARK: str = "\n=== "
+
+priv fn read_records(text: str) -> Vec<Record> {
+    let all: Vec<Record> = []
+    for part in "\n$text".split(MARK) {
+        let end = part.find("\n") ?? 0
+        if end > 0 { all.push(Record { name: part[..end].clone(), text: part[end + 1..].trim_end().clone() }) }
+    }
+    all
+}
+
+priv fn one_line(name: str) -> str { name.replace("\n", "<0x0a>") }
+
+/// Prints the differences and gives the exit status.
+priv fn compare(part: str, want: Vec<Record>, got: Vec<Record>) -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bad: u64 = 0
+    let expected: std.Map<str, str> = std.Map.new()
+    for r in want { expected.insert(r.name.clone(), r.text.clone()) }
+    for r in got {
+        let text = r.text.trim_end()
+        let wanted = expected.remove(one_line(r.name)) ?? "(this case is not in the recordings)"
+        if wanted != text {
+            bad += 1
+            if bad <= 12 { std.sys.Stdio.write_out("--- ${r.name}\nwant: ${cut(wanted, 700)}\ngot:  ${cut(text, 700)}\n")? } else if bad <= 60 { std.sys.Stdio.write_out("${one_line(r.name)}; ")? }
+        }
+    }
+    for name in expected.keys_view() {
+        bad += 1
+        std.sys.Stdio.write_out("--- $name\n(this case did not run)\n")?
+    }
+    std.sys.Stdio.write_out("\n$part: ${got.len()} cases, $bad differ\n")?
+    if bad == 0 { 0 } else { 1 }
+}
+
+priv fn cut(text: str, most: u64) -> str { if text.len() <= most { text.clone() } else { "${text[..text.floor_char_boundary(most)].clone()}..." } }
+
+/// One line of output, made comparable. `drew` says that the case draws cards.
+pub fn tidy(line: str, drew: bool) -> str {
+    let text = line.clone()
+    if drew {
+        let key = "\"text\":\""
+        let from = (line.find(key) ?? line.len()) + key.len()
+        if from < line.len() {
+            let to = line.find_from("\"}]}", from) ?? from
+            let cards = line[from..to].clone().replace("\\n", "\n").replace("\\\"", "\"")
+            if describe_draw(cards) is .Some(d) { text = "${line[..from].clone()}$d${line[to..].clone()}" }
+        }
+    }
+    if text.len() <= 4096 { return text }
+    "${text[..text.floor_char_boundary(300)].clone()}... <${text.len()} bytes, SHA-256 ${std.enc.hex_32(std.crypto.sha256(text))}>"
+}

@@ -1,0 +1,114 @@
+/// The settings, all from environment variables.
+namespace tarot
+
+pub struct HttpConfig { pub host: str, pub port: u16, pub path: str, pub allowed: Vec<str> }
+
+pub enum Config { Stdio, Http(HttpConfig) }
+
+/// A setting that can't be used, and why.
+pub struct ConfigError { pub message: str }
+
+/// Reads the settings that `var` gives.
+pub fn read_config() -> Config needs { std.sys.Env } fails { ConfigError } {
+    let transport = std.text.lower(js_trim(setting("MCP_TRANSPORT") ?? "stdio"))
+    if transport == "stdio" { return .Stdio }
+    if transport != "http" { fail ConfigError { message: "Unknown MCP_TRANSPORT: \"$transport\". Supported transports are \"stdio\" and \"http\"." } }
+    let port = read_port(setting("MCP_HTTP_PORT") ?? "")?
+    let host = js_trim(setting("MCP_HTTP_HOST") ?? "")
+    if host.is_empty() { host = "127.0.0.1" }
+    let path = js_trim(setting("MCP_HTTP_PATH") ?? "")
+    if path.is_empty() { path = "/mcp" } else if !path.starts_with("/") { path = "/$path" }
+    let allowed: Vec<str> = []
+    if setting("MCP_ALLOWED_HOSTS") is .Some(list) {
+        for h in list.split(",") {
+            let name = std.text.lower(js_trim(h))
+            if !name.is_empty() { allowed.push(name) }
+        }
+    } else { for h in ["127.0.0.1", "localhost", "[::1]"] { allowed.push("$h:$port") } }
+    .Http(HttpConfig { host, port, path, allowed: move allowed })
+}
+
+priv fn setting(name: str) -> Option<str> needs { std.sys.Env } {
+    let bytes = std.sys.Env.var_bytes(name) ?? return .None
+    .Some(std.text.from_utf8_lossy(bytes.view_of()))
+}
+
+priv fn read_port(value: str) -> u16 fails { ConfigError } {
+    let text = js_trim(value)
+    if text.is_empty() { return 8787 }
+    if js_number(text) is .Some(n) { if is_safe_integer(n) && n >= 0.0 && n <= 65535.0 { return n.to_u16() } }
+    fail ConfigError { message: "Invalid MCP_HTTP_PORT: \"$value\". Must be an integer between 0 and 65535." }
+}
+
+/// Text without the white space around it, by JavaScript's idea of that.
+fn js_trim(text: str) -> str { text.trim_matches("\t\n\u{b}\u{c}\r \u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}") }
+
+/// The number that JavaScript's `Number` makes of trimmed text that isn't empty.
+priv fn js_number(text: str) -> Option<f64> {
+    for (mark, base) in [("0x", 16u64), ("0o", 8), ("0b", 2)] {
+        if std.text.lower(text).starts_with(mark) {
+            let n = 0.0
+            if text.len() == 2 { return .None }
+            for c in std.bytes.of_str(text[2..]) {
+                let d = hex_digit(c) ?? return .None
+                if d.to_u64() >= base { return .None }
+                n = n * base.to_f64() + d.to_f64()
+            }
+            return .Some(n)
+        }
+    }
+    let body = if text.starts_with("+") || text.starts_with("-") { text[1..].clone() } else { text.clone() }
+    if body == "Infinity" { return .Some(if text.starts_with("-") { std.f64.NEG_INFINITY } else { std.f64.INFINITY }) }
+    // Brought into the form that JSON has: a digit on each side of the point, no zeros in front.
+    let e = std.text.lower(body).find("e") ?? body.len()
+    let (mantissa, exponent) = (body[..e].clone(), body[e..].clone())
+    let dot = mantissa.find(".") ?? mantissa.len()
+    let whole = mantissa[..dot].clone()
+    let part = if dot < mantissa.len() { mantissa[dot + 1..].clone() } else { "" }
+    if whole.is_empty() && part.is_empty() { return .None }
+    while whole.len() > 1 && whole.starts_with("0") { whole = whole[1..].clone() }
+    if whole.is_empty() { whole = "0" }
+    let d = parse_json("${if text.starts_with("-") { "-" } else { "" }}$whole.${if part.is_empty() { "0" } else { part }}$exponent") ?? return .None
+    if d.kind(0) == .Number { .Some(d.number(0)) } else { .None }
+}
+
+/// Runs `read_config` on made-up variables and describes the result.
+priv fn config_of(vars: [(str, str)]) -> str {
+    provide { TestEnv(vars.to_vec()) } {
+        try {
+            match read_config()? {
+                .Stdio => "stdio",
+                .Http(c) => "http ${c.host} ${c.port} ${c.path} ${std.text.join(c.allowed, ",")}",
+            }
+        } catch { ConfigError { message } => message }
+    }
+}
+
+priv layer TestEnv(move vars: Vec<(str, str)>): std.sys.Env {
+    fn var(name: str) -> Option<str> {
+        for (n, v) in vars { if n == name { return .Some(v.clone()) } }
+        .None
+    }
+    fn var_bytes(name: str) -> Option<std.bytes.Bytes> {
+        for (n, v) in vars { if n == name { return .Some(std.bytes.Bytes.from_vec(std.bytes.of_str(v))) } }
+        .None
+    }
+    fn vars_bytes() -> Vec<std.sys.EnvEntryBytes> { [] }
+    fn arg(_i: u64) -> Option<str> { .None }
+    fn arg_bytes(_i: u64) -> Option<std.bytes.Bytes> { .None }
+    fn hostname() -> str { "test" }
+}
+
+test "settings" {
+    let http = ("MCP_TRANSPORT", "http")
+    assert config_of([]) == "stdio" && config_of([("MCP_TRANSPORT", " STDIO\n"), ("MCP_HTTP_PORT", "x")]) == "stdio"
+    assert config_of([("MCP_TRANSPORT", "")]) == "Unknown MCP_TRANSPORT: \"\". Supported transports are \"stdio\" and \"http\"."
+    assert config_of([http]) == "http 127.0.0.1 8787 /mcp 127.0.0.1:8787,localhost:8787,[::1]:8787"
+    assert config_of([("MCP_TRANSPORT", "Http"), ("MCP_HTTP_HOST", " 0.0.0.0 "), ("MCP_HTTP_PORT", "0x50"), ("MCP_HTTP_PATH", "tarot"), ("MCP_ALLOWED_HOSTS", " A.com:1 ,, b")]) == "http 0.0.0.0 80 /tarot a.com:1,b"
+    for p in ["abc", "-1", "65536", "1.5", "1e9", "Infinity", "NaN", "0x", "+0x1", "1 2", ".", "1e", "1_0", "１"] {
+        assert config_of([("MCP_TRANSPORT", "http"), ("MCP_HTTP_PORT", p.clone())]) == "Invalid MCP_HTTP_PORT: \"$p\". Must be an integer between 0 and 65535."
+    }
+    for (p, n) in [("", 8787u64), (" ", 8787), ("0", 0), ("-0", 0), ("+80", 80), ("080", 80), ("80.", 80), (".8e2", 80), ("8E1", 80), ("0b1010000", 80), ("0O120", 80), ("65535", 65535)] {
+        assert config_of([("MCP_TRANSPORT", "http"), ("MCP_HTTP_PORT", p.clone()), ("MCP_ALLOWED_HOSTS", "")]) == "http 127.0.0.1 $n /mcp "
+    }
+}

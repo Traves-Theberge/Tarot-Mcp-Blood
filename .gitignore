@@ -1,0 +1,9 @@
+# Blood's package cache
+.blood/
+
+# Built programs
+/out/
+
+# Local settings
+.env
+.env.*

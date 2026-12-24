@@ -1,0 +1,432 @@
+/// Reads HTTP requests from the bytes of a connection, as strictly as the reference's runtime does.
+namespace tarot
+
+/// The most that a request's URL and headers may add up to, spaces and line ends aside.
+const MAX_HEAD: u64 = 16384
+/// The same with everything that isn't counted in it.
+const MAX_RAW_HEAD: u64 = 131072
+/// The largest body that is read. Others are refused, or skipped where nothing reads them.
+pub const MAX_BODY: u64 = 10485760
+
+priv const HTTP2_OPENING: str = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
+
+priv const METHODS: [str; 35] = [
+    "GET", "HEAD", "POST", "PUT", "DELETE", "CONNECT", "OPTIONS", "TRACE", "PATCH", "QUERY", "COPY", "LOCK", "MKCOL", "MOVE", "PROPFIND", "PROPPATCH", "SEARCH", "UNLOCK", "BIND", "REBIND", "UNBIND",
+    "ACL", "REPORT", "MKACTIVITY", "CHECKOUT", "MERGE", "M-SEARCH", "NOTIFY", "SUBSCRIBE", "UNSUBSCRIBE", "PURGE", "MKCALENDAR", "LINK", "UNLINK", "SOURCE",
+]
+
+/// What the server needs to know of a request before its body.
+pub struct Ask {
+    pub method: str,
+    pub url: Vec<u8>,
+    /// Whether this is HTTP/1.1, the only version that needs a `Host` and may be sent chunks.
+    pub modern: bool,
+    /// Whether the connection may stay open after the reply.
+    pub keep: bool,
+    pub host: Option<str>,
+    pub accept: Option<str>,
+    pub content_type: Option<str>,
+    pub protocol: Option<str>,
+    pub expect: Option<str>,
+}
+
+/// What came next.
+pub enum Step {
+    /// Nothing yet: more bytes are needed.
+    More,
+    /// A request without its body. Set `keep_body` now if the body is wanted.
+    Head(Ask),
+    /// The end of that request.
+    End(Vec<u8>),
+    /// Something that isn't HTTP, or too much of it. The status to refuse it with, and nothing follows.
+    Bad(u16),
+}
+
+@derive(std.Eq, Copy)
+enum Phase { Start, Headers, Sized, ChunkSize, Chunk, ChunkEnd, Trailers, Finished, Senseless, Over, Failed }
+
+/// The state of a connection's input.
+pub struct HttpReader {
+    phase: Phase,
+    input: std.bytes.Bytes,
+    ask: Ask,
+    counted: u64,
+    raw: u64,
+    length: Option<u64>,
+    encoded: bool,
+    chunked: bool,
+    says_close: bool,
+    /// Whether another request may follow.
+    stays: bool,
+    says_keep: bool,
+    says_upgrade: bool,
+    has_upgrade: bool,
+    /// How much of the body, or of this chunk, is still to come.
+    left: u64,
+    pub keep_body: bool,
+    body: std.bytes.Bytes,
+    /// Set whenever a piece of a body was read.
+    pub took_body: bool,
+}
+
+priv fn no_ask() -> Ask { Ask { method: "", url: [], modern: false, keep: false, host: .None, accept: .None, content_type: .None, protocol: .None, expect: .None } }
+
+pub fn HttpReader.new() -> HttpReader {
+    HttpReader {
+        phase: .Start, input: std.bytes.Bytes.new(), ask: no_ask(), counted: 0, raw: 0, length: .None, encoded: false, chunked: false, says_close: false, stays: true, says_keep: false,
+        says_upgrade: false, has_upgrade: false, left: 0, keep_body: false, body: std.bytes.Bytes.new(), took_body: false,
+    }
+}
+
+/// Whether the connection is between requests, with nothing of the next one here.
+pub fn HttpReader.is_idle(r: HttpReader) -> bool { (r.phase == .Start || r.phase == .Over) && r.input.is_empty() }
+
+/// Whether a request's head has come but not all of its body.
+pub fn HttpReader.in_body(r: HttpReader) -> bool { r.phase != .Start && r.phase != .Over && r.phase != .Headers && r.phase != .Failed }
+
+/// How many bytes are held in memory.
+pub fn HttpReader.held(r: HttpReader) -> u64 { r.input.len() + r.body.len() }
+
+pub fn HttpReader.feed(mut r: HttpReader, bytes: [u8]) { r.input.push_bytes(bytes) }
+
+priv fn HttpReader.bad(mut r: HttpReader, status: u16) -> Step {
+    r.phase = .Failed
+    r.input.clear()
+    r.body.clear()
+    Step.Bad(status)
+}
+
+/// The next step that the bytes so far allow.
+pub fn HttpReader.next(mut r: HttpReader) -> Step {
+    loop {
+        match r.phase {
+            .Failed => return .More,
+            .Senseless => return r.bad(400),
+            // Nothing may follow a request that was to be the last.
+            .Over => {
+                for b in r.input.view_of() { if b != '\r' && b != '\n' { return r.bad(400) } }
+                r.input.clear()
+                return .More
+            },
+            .Start => {
+                let skip: u64 = 0
+                while skip < r.input.len() && (r.input.byte(skip) == '\r' || r.input.byte(skip) == '\n') { skip += 1 }
+                r.input.consume(skip)
+                // The opening of HTTP/2 is refused only once it is complete.
+                if r.input.len() < HTTP2_OPENING.len() && std.bytes.starts_with(HTTP2_OPENING, r.input.view_of()) { return .More }
+                let line = r.line() ?? {
+                    if !is_request_start(r.input.view_of()) { return r.bad(400) }
+                    return r.unfinished()
+                }
+                r.ask = no_ask()
+                r.counted = 0
+                r.raw = line.len()
+                r.length = .None
+                r.encoded = false
+                r.chunked = false
+                r.says_close = false
+                r.says_keep = false
+                r.says_upgrade = false
+                r.has_upgrade = false
+                r.keep_body = false
+                let version = r.request_line(line) ?? return r.bad(400)
+                r.ask.modern = version == (1, 1)
+                r.counted += r.ask.url.len()
+                if r.counted >= MAX_HEAD { return r.bad(431) }
+                r.phase = .Headers
+            },
+            .Headers | .Trailers => {
+                let line = r.line() ?? {
+                    if !is_header_start(r.input.view_of()) || r.is_bad_framing() { return r.bad(400) }
+                    return r.unfinished()
+                }
+                if !std.bytes.ends_with(line, "\r") { return r.bad(400) }
+                let content = line[..line.len() - 1]
+                r.raw += line.len()
+                if content.is_empty() {
+                    if r.phase == .Trailers { r.phase = .Finished; continue }
+                    r.start_body()
+                    let ask = std.mem.replace<Ask>(mut r.ask, no_ask())
+                    return Step.Head(move ask)
+                }
+                let colon = std.bytes.find_byte(content, 0, content.len(), ':')
+                if colon == content.len() || !is_header_start(line) { return r.bad(400) }
+                let value = trim_blanks(content[colon + 1..])
+                r.counted += colon + value.len()
+                if r.counted >= MAX_HEAD || r.raw >= MAX_RAW_HEAD { return r.bad(431) }
+                if r.phase == .Headers && !r.header(content[..colon], value) { return r.bad(400) }
+            },
+            .Sized | .Chunk => {
+                let n = std.num.min(r.left, r.input.len())
+                if r.keep_body {
+                    if r.body.len() + n > MAX_BODY { return r.bad(413) }
+                    r.body.push_bytes(r.input.view_range(0, n))
+                }
+                r.input.consume(n)
+                if n > 0 { r.took_body = true }
+                r.left -= n
+                if r.left > 0 { return .More }
+                r.phase = if r.phase == .Sized { Phase.Finished } else { Phase.ChunkEnd }
+            },
+            .ChunkEnd => {
+                if !std.bytes.starts_with("\r\n", r.input.view_range(0, std.num.min(2, r.input.len()))) { return r.bad(400) }
+                if r.input.len() < 2 { return .More }
+                r.input.consume(2)
+                r.phase = .ChunkSize
+            },
+            .ChunkSize => {
+                let line = r.line()
+                let size = chunk_size(line ?? r.input.view_of().to_vec(), line is .Some(_)) ?? return r.bad(400)
+                if line is .None {
+                    if r.input.len() > MAX_HEAD { return r.bad(413) }
+                    return .More
+                }
+                r.raw = 0
+                r.left = size
+                r.phase = if size == 0 { Phase.Trailers } else { Phase.Chunk }
+            },
+            .Finished => {
+                r.phase = if r.stays { Phase.Start } else { Phase.Over }
+                // What follows in the same piece would be another protocol, which the reference overlooks.
+                if r.has_upgrade && r.says_upgrade { r.input.clear() }
+                let body = std.mem.replace<std.bytes.Bytes>(mut r.body, std.bytes.Bytes.new())
+                return Step.End(body.into_vec())
+            },
+        }
+    }
+}
+
+/// Takes a whole line without its line feed, if there is one.
+priv fn HttpReader.line(mut r: HttpReader) -> Option<Vec<u8>> {
+    let end = std.bytes.find_byte(r.input.view_of(), 0, r.input.len(), '\n')
+    if end == r.input.len() { return .None }
+    let line: Vec<u8> = r.input.view_range(0, end).to_vec()
+    r.input.consume(end + 1)
+    .Some(move line)
+}
+
+/// Waits for the rest of a line that may go on.
+priv fn HttpReader.unfinished(mut r: HttpReader) -> Step { if r.counted + r.input.len() > MAX_HEAD + 64 { r.bad(431) } else { .More } }
+
+/// Whether the unfinished header line already spoils how the body would come.
+priv fn HttpReader.is_bad_framing(r: HttpReader) -> bool {
+    let line = r.input.view_of()
+    let colon = std.bytes.find_byte(line, 0, line.len(), ':')
+    if r.phase != .Headers || colon == line.len() { return false }
+    let name = std.text.lower(latin_text(line[..colon]))
+    if name == "transfer-encoding" { return r.length is .Some(_) }
+    if name != "content-length" { return false }
+    if r.length is .Some(_) || r.encoded { return true }
+    for c in trim_blanks(line[colon + 1..]) { if !is_digit(c) && c != '\r' { return true } }
+    false
+}
+
+/// Reads the request line and gives the version.
+priv fn HttpReader.request_line(mut r: HttpReader, line: [u8]) -> Option<(u8, u8)> {
+    if !is_request_start(line) { return .None }
+    let space = std.bytes.find_byte(line, 0, line.len(), ' ')
+    if space == line.len() { return .None }
+    r.ask.method = std.bytes.to_str(line[..space]) ?? return .None
+    let from = skip_spaces(line, space)
+    let to = from
+    while to < line.len() && line[to] > ' ' { to += 1 }
+    if to == from { return .None }
+    if is_letter(line[from]) && std.bytes.find(line, from, to, "://") >= to { return .None }
+    r.ask.url = line[from..to].to_vec()
+    // A line without a version is the oldest HTTP.
+    if to == line.len() || line[to] == '\r' { return if to + 1 >= line.len() { .Some((0, 9)) } else { .None } }
+    if line[to] != ' ' { return .None }
+    let rest = line[skip_spaces(line, to)..]
+    if rest.len() != 9 || !is_version_start(rest) { return .None }
+    let version = (rest[5], rest[7])
+    .Some((version.0 - '0', version.1 - '0'))
+}
+
+priv fn skip_spaces(line: [u8], from: u64) -> u64 {
+    let at = from
+    while at < line.len() && line[at] == ' ' { at += 1 }
+    at
+}
+
+/// Whether a request line may start with these bytes.
+priv fn is_request_start(line: [u8]) -> bool {
+    let space = std.bytes.find_byte(line, 0, line.len(), ' ')
+    let known = false
+    for m in METHODS { if if space < line.len() { std.bytes.eq(m, line[..space]) } else { std.bytes.starts_with(m, line) } { known = true } }
+    if !known { return false }
+    let from = skip_spaces(line, space)
+    if from >= line.len() { return true }
+    let c = line[from]
+    if !(c == '/' || c == '*' || is_letter(c)) { return false }
+    let at = from
+    if is_letter(c) {
+        // A URL with a scheme and a server.
+        while at < line.len() && is_letter(line[at]) { at += 1 }
+        let mark = line[at..std.num.min(at + 3, line.len())]
+        if !std.bytes.starts_with("://", mark) { return false }
+        at += mark.len()
+        while at < line.len() && line[at] != '/' && line[at] != '?' && line[at] > ' ' {
+            if !(is_letter(line[at]) || is_digit(line[at]) || std.bytes.find_byte("-_.!~*'();:&=+$,%@[]", 0, 20, line[at]) < 20) { return false }
+            at += 1
+        }
+    }
+    while at < line.len() && line[at] > ' ' && line[at] < 0x7f { at += 1 }
+    if at == line.len() || line[at] == '\r' { return true }
+    line[at] == ' ' && is_version_start(line[skip_spaces(line, at)..])
+}
+
+/// Whether the end of a request line may start with these bytes.
+priv fn is_version_start(v: [u8]) -> bool {
+    if v.len() > 9 || (v.len() == 9 && v[8] != '\r') { return false }
+    let known = false
+    for version in ["HTTP/1.1", "HTTP/1.0", "HTTP/0.9", "HTTP/2.0"] { if std.bytes.starts_with(version, v[..std.num.min(v.len(), 8)]) { known = true } }
+    known
+}
+
+priv fn is_letter(c: u8) -> bool { (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+
+/// Whether a header line may start with these bytes.
+priv fn is_header_start(line: [u8]) -> bool {
+    let at: u64 = 0
+    while at < line.len() && line[at] != ':' {
+        if line[at] == '\r' && at == 0 { return line.len() == 1 }
+        if !is_token(line[at]) { return false }
+        at += 1
+    }
+    if at < line.len() && at == 0 { return false }
+    for i in at..line.len() {
+        let c = line[i]
+        if (c < ' ' && c != '\t' && !(c == '\r' && i + 1 == line.len())) || c == 0x7f { return false }
+    }
+    true
+}
+
+fn is_token(c: u8) -> bool { is_letter(c) || is_digit(c) || std.bytes.find_byte("!#$%&'*+-.^_`|~", 0, 15, c) < 15 }
+
+priv fn trim_blanks(v: [u8]) -> Vec<u8> {
+    let (from, to) = (0u64, v.len())
+    while from < to && (v[from] == ' ' || v[from] == '\t') { from += 1 }
+    while to > from && (v[to - 1] == ' ' || v[to - 1] == '\t') { to -= 1 }
+    v[from..to].to_vec()
+}
+
+/// Bytes as text, one character for each.
+pub fn latin_text(v: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    for b in v { let _ = out.push_scalar(b.to_u32()) }
+    out.into_str_lossy()
+}
+
+/// Takes in one header. Says whether it is acceptable.
+priv fn HttpReader.header(mut r: HttpReader, name: [u8], value: [u8]) -> bool {
+    if name.len() > 32 { return true }
+    let low = std.text.lower(std.bytes.to_str(name) ?? return false)
+    let text = latin_text(value)
+    match low {
+        // The first of these counts; the others add up.
+        "host" => if r.ask.host is .None { r.ask.host = .Some(text) },
+        "content-type" => r.ask.content_type = joined(r.ask.content_type, text),
+        "expect" => if r.ask.expect is .None { r.ask.expect = .Some(text) },
+        "accept" => r.ask.accept = joined(r.ask.accept, text),
+        "mcp-protocol-version" => r.ask.protocol = joined(r.ask.protocol, text),
+        "connection" => for part in text.split(",") {
+            let word = std.text.lower(part.trim())
+            if word == "close" { r.says_close = true } else if word == "keep-alive" { r.says_keep = true } else if word == "upgrade" { r.says_upgrade = true }
+        },
+        "upgrade" => r.has_upgrade = true,
+        "content-length" => {
+            if r.length is .Some(_) || r.encoded || value.is_empty() { return false }
+            for c in value { if !is_digit(c) { return false } }
+            r.length = .Some(std.text.parse_u64(text) ?? return false)
+        },
+        "transfer-encoding" => {
+            if r.length is .Some(_) { return false }
+            r.encoded = true
+            r.chunked = false
+            for part in text.split(",") {
+                if r.chunked { return false }
+                r.chunked = std.text.lower(part.trim()) == "chunked"
+            }
+        },
+        _ => {},
+    }
+    true
+}
+
+priv fn joined(before: Option<str>, text: str) -> Option<str> { if before is .Some(b) { .Some("$b, $text") } else { .Some(text.clone()) } }
+
+/// Decides at the end of the headers how the body comes.
+priv fn HttpReader.start_body(mut r: HttpReader) {
+    r.ask.keep = if r.ask.modern { !r.says_close } else { r.says_keep }
+    r.stays = r.ask.keep
+    r.left = r.length ?? 0
+    r.phase = if r.encoded && !r.chunked { Phase.Senseless } else if r.chunked { Phase.ChunkSize } else if r.left > 0 { Phase.Sized } else { Phase.Finished }
+}
+
+/// The size in the line before a chunk, or in the start of one.
+priv fn chunk_size(line: [u8], whole: bool) -> Option<u64> {
+    let at: u64 = 0
+    let size: u64 = 0
+    while at < line.len() && hex_digit(line[at]) is .Some(d) {
+        if size >= 1152921504606846976 { return .None }
+        size = size * 16 + d.to_u64()
+        at += 1
+    }
+    if at == line.len() { return if whole { .None } else { .Some(size) } }
+    if at == 0 || !(line[at] == ';' || line[at] == '\r') { return .None }
+    for i in at..line.len() { if (line[i] < ' ' && line[i] != '\t' && !(line[i] == '\r' && i + 1 == line.len())) || line[i] == 0x7f { return .None } }
+    if whole && line[line.len() - 1] != '\r' { return .None }
+    .Some(size)
+}
+
+/// The steps that `bytes` lead to when they come `size` at a time, in short.
+priv fn steps_of(bytes: [u8], size: u64) -> str {
+    let r = HttpReader.new()
+    let out = ""
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + size, bytes.len())
+        r.feed(bytes[at..end])
+        at = end
+        loop {
+            match r.next() {
+                .More => break,
+                .Head(a) => { r.keep_body = true; out.push("${a.method} ${latin_text(a.url)}${if a.keep { "" } else { " last" }};") },
+                .End(b) => out.push("${latin_text(b)};"),
+                .Bad(n) => out.push("$n;"),
+            }
+        }
+    }
+    out
+}
+
+test "requests, whole and in pieces" {
+    let all: [(str, str)] = [
+        ("GET / HTTP/1.1\r\nHost: x\r\n\r\n", "GET /;;"), ("\r\n\r\nGET  /a?b  HTTP/1.0\r\n\r\n", "GET /a?b last;;"), ("GET /\r\n\r\n", "GET / last;;"),
+        ("POST /x HTTP/1.1\r\nContent-Length: 3\r\n\r\nabcGET / HTTP/1.1\r\nConnection: x, Close\r\n\r\n", "POST /x;abc;GET / last;;"),
+        ("POST /x HTTP/1.1\r\nTransfer-Encoding: Chunked\r\n\r\n3;q=1\r\nabc\r\n0A\r\n0123456789\r\n0\r\nT: v\r\n\r\n", "POST /x;abc0123456789;"),
+        ("GOT / HTTP/1.1\r\n\r\n", "400;"), ("GET x HTTP/1.1\r\n\r\n", "400;"), ("GET /\u{1} HTTP/1.1\r\n\r\n", "400;"), ("GET / HTTP/1.2\r\n\r\n", "400;"), ("GET / HTTP/1.1\n\n", "400;"), ("GET / HTTP/1.1x", "400;"), ("GET / HTTP/3", "400;"), ("GET http\n", "400;"),
+        ("GET / HTTP/1.1\r\nA b: c\r\n\r\n", "400;"), ("GET / HTTP/1.1\r\n: c\r\n\r\n", "400;"), ("GET / HTTP/1.1\r\nA: \0\r\n\r\n", "400;"), ("GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\n", "400;"),
+        ("GET / HTTP/1.1\r\nTransfer-Encoding: x\r\n\r\n", "GET /;400;"), ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcd", "POST /;400;"), ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nx", "POST /;400;"),
+        ("POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nfffffffffffffffff\r\n", "POST /;400;"), ("POST / HTTP/1.1\r\nContent-Length: 99999999999\r\n\r\nx", "POST /;"), ("POST / HTTP/1.1\r\nContent-Length: 5x", "400;"),
+        ("GET /${"a".repeat(17000)}", "431;"), ("GET / HTTP/1.1\r\nA: ${"a".repeat(17000)}", "431;"), ("GET / HTTP/1.1\r\n${"A: b\r\n".repeat(9000)}", "431;"),
+    ]
+    for (bytes, want) in all { for size in [1 + bytes.len() / 1000, 2 + bytes.len() / 1000, 7, 100000] { assert steps_of(bytes, size) == want } }
+}
+
+test "a body may be as large as the limit, and no larger" {
+    for (extra, want) in [(0u64, "End"), (1, "413")] {
+        let r = HttpReader.new()
+        r.feed("POST / HTTP/1.1\r\nContent-Length: ${MAX_BODY + extra}\r\n\r\n")
+        assert r.next() is .Head(_)
+        r.keep_body = true
+        let piece: Vec<u8> = std.Vec.filled(65536, ' ')
+        let last = ""
+        for _ in 0..MAX_BODY / 65536 + 1 {
+            r.feed(piece)
+            match r.next() { .End(b) => { assert b.len() == MAX_BODY; last = "End"; break }, .Bad(n) => { last = "$n"; break }, _ => {} }
+            assert r.held() <= MAX_BODY
+        }
+        assert last == want
+    }
+}

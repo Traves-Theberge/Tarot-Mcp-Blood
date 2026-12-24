@@ -1,0 +1,238 @@
+/// The comparison over HTTP, and of the settings.
+namespace parity
+
+/// How many connections are open at once.
+const TOGETHER: u64 = 32
+/// After this long without a byte, a connection is taken to stay open.
+const QUIET: u64 = 700000000
+/// The same for a connection that the server was asked to close: its reply may take a while.
+const LONG_QUIET: u64 = 4 * SECOND
+
+/// The same once a whole reply to such a request came: the reference keeps some of these connections open.
+const SHORT_QUIET: u64 = 150000000
+
+/// One connection: what to send, how much of it went out, what came back, whether the server closed it, when something last
+/// moved, and how long to wait after that (0 when it is done).
+struct Line { out: std.bytes.Bytes, sent: u64, back: std.bytes.Bytes, closed: bool, last: u64, patience: u64 }
+
+priv fn run_http(command: Vec<str>) -> Vec<Record> needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net } fails { std.sys.IoError } {
+    let todo = exchanges()
+    for m in messages() { todo.push(Exchange { name: m.name.clone(), data: posted(m.text) }) }
+    for g in groups() { todo.push(Exchange { name: "batch: ${g.name}", data: posted_batch(g.lines) }) }
+    run_exchanges(command, todo)?
+}
+
+/// Each request on a connection of its own, all to one server.
+priv fn run_exchanges(command: Vec<str>, todo: Vec<Exchange>) -> Vec<Record> needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net } fails { std.sys.IoError } {
+    let s = start(command, ["MCP_TRANSPORT=http", "MCP_HTTP_PORT=$PORT"])?
+    s.wait_ready()
+    let all: Vec<Record> = []
+    let requests: Vec<Vec<u8>> = []
+    for e in todo { requests.push(e.data.clone()) }
+    let texts = talk(std.sys.SocketAddr.localhost(PORT), requests, TOGETHER)
+    for i in 0..todo.len() { all.push(Record { name: todo[i].name.clone(), text: hide_port(texts[i]) }) }
+    all.push(Record { name: "start and stop", text: hide_port(Server.finish(move s, SIGTERM)) })
+    all
+}
+
+/// Each setting on a server of its own: what it says, how it ends and how it answers.
+priv fn run_config(command: Vec<str>) -> Vec<Record> needs { std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Net } fails { std.sys.IoError } {
+    let all: Vec<Record> = []
+    for c in setups(CONFIG_PORT) {
+        let s = start(command, c.env)?
+        s.wait_ready()
+        let six = std.text.join(c.env, " ").contains("HOST=::")
+        let to = if six { std.sys.SocketAddr.localhost_v6(CONFIG_PORT) } else { std.sys.SocketAddr.localhost(CONFIG_PORT) }
+        let text = std.text.join(talk(to, c.requests, TOGETHER), "\n")
+        let end = Server.finish(move s, if c.requests.is_empty() { 0 } else { SIGTERM })
+        all.push(Record { name: c.name.clone(), text: hide_port("$text\n$end") })
+    }
+    all
+}
+
+priv fn hide_port(text: str) -> str { text.replace("$PORT", "<PORT>").replace("$CONFIG_PORT", "<PORT>") }
+
+/// Sends each of `requests` on a connection of its own, `together` at a time, and describes what came back.
+priv fn talk(to: std.sys.SocketAddr, requests: Vec<Vec<u8>>, together: u64) -> Vec<str> needs { std.sys.Net, std.sys.Clock } {
+    let lines: Vec<Line> = []
+    let fds = Vec.new_linear<Option<std.os.Fd>>()
+    defer { Vec.drain_with<Option<std.os.Fd>>(move fds) { move held => hang_up(move held) } }
+    let active: u64 = 0
+    let texts: Vec<str> = []
+    loop {
+        while active < together && lines.len() < requests.len() {
+            let out = std.bytes.Bytes.new()
+            out.push_bytes(with_port(requests[lines.len()], port_of(to)))
+            let patience = if closes(requests[lines.len()]) { LONG_QUIET } else { QUIET }
+            fds.push_linear(dial(to))
+            lines.push(Line { out, sent: 0, back: std.bytes.Bytes.new(), closed: false, last: std.sys.Clock.now(), patience })
+            texts.push("")
+            active += 1
+        }
+        if active == 0 { break }
+        let moved = false
+        for i in 0..lines.len() {
+            let over = false
+            if fds[i] is .Some(fd) {
+                let now = std.sys.Clock.now()
+                if lines[i].step(fd) { moved = true; lines[i].last = now; if lines[i].patience == LONG_QUIET && is_whole(lines[i].back.view_of()) { lines[i].patience = SHORT_QUIET } }
+                over = lines[i].closed || now - lines[i].last > lines[i].patience
+            } else {
+                over = lines[i].patience > 0
+            }
+            if over {
+                hang_up(std.mem.replace<Option<std.os.Fd>>(mut fds[i], .None))
+                lines[i].patience = 0
+                texts[i] = describe(lines[i].back.view_of(), std.bytes.find(requests[i], 0, requests[i].len(), "HEAD ") == 0, contains(requests[i], "\"draw_cards\""), lines[i].closed)
+                active -= 1
+            }
+        }
+        if !moved { pause(1) }
+    }
+    texts
+}
+
+/// A connection that does not wait, if one can be made.
+priv fn dial(to: std.sys.SocketAddr) -> Option<std.os.Fd> needs { std.sys.Net } {
+    match (try std.sys.Net.connect(to, .Some(std.os.Timespec { sec: 5, nsec: 0 }))) {
+        .Ok(fd) => {
+            std.sys.Net.set_nonblocking(fd, true) ?? ()
+            .Some(move fd)
+        },
+        .Err(_) => .None,
+    }
+}
+
+priv fn hang_up(move held: Option<std.os.Fd>) needs { std.sys.Net } { if move held is .Some(fd) { std.sys.Net.close_quiet(move fd) } }
+
+/// Whether `got` starts with a head and the whole body that it announces.
+priv fn is_whole(got: [u8]) -> bool {
+    let end = std.bytes.find(got, 0, got.len(), "\r\n\r\n")
+    if end == got.len() { return false }
+    for line in show_bytes(got[..end]).split("<0x0d>\n") {
+        let low = std.text.lower(line)
+        if low.starts_with("content-length: ") { return got.len() >= end + 4 + ((try std.text.parse_u64(line[16..])).ok() ?? 0) }
+    }
+    got.len() > end + 4 && std.bytes.find(got, got.len() - 5, got.len(), "0\r\n\r\n") < got.len()
+}
+
+priv fn contains(bytes: [u8], what: str) -> bool { std.bytes.find(bytes, 0, bytes.len(), what) < bytes.len() }
+
+/// Whether the server is to close this connection, so that it is worth waiting for.
+priv fn closes(request: [u8]) -> bool { contains(request, "Connection: close\r\n") && contains(request, "\r\n\r\n") && !contains(request, "GET /mcp") }
+
+/// Writes and reads what can be done now. Says whether anything moved.
+fn Line.step(mut l: Line, fd: std.os.Fd) -> bool needs { std.sys.Net } {
+    let moved = false
+    if l.sent < l.out.len() {
+        match (try std.sys.Net.send_from(fd, l.out, l.sent)) {
+            .Ok(n) => { l.sent += n; moved = true },
+            .Err(e) => if e.kind != .WouldBlock { l.sent = l.out.len() },
+        }
+    }
+    loop {
+        match (try std.sys.Net.recv_upto(fd, mut l.back, 65536)) {
+            .Ok(n) => { moved = true; if n == 0 { l.closed = true; return true } },
+            .Err(e) => { if e.kind != .WouldBlock { l.closed = true; moved = true }; return moved },
+        }
+    }
+}
+
+priv fn port_of(to: std.sys.SocketAddr) -> u16 { match to { .V4 { port, .. } => port, .V6 { port, .. } => port } }
+
+priv fn with_port(r: [u8], port: u16) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < r.len() {
+        let next = std.bytes.find(r, at, r.len(), "@PORT@")
+        out.push_bytes(r[at..next])
+        if next < r.len() { out.push_str("$port") }
+        at = next + 6
+    }
+    out.into_vec()
+}
+
+/// The replies on one connection as text: each head, then its body without chunks.
+priv fn describe(got: [u8], to_head: bool, drew: bool, closed: bool) -> str needs { std.sys.Clock } {
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    let bodiless = to_head
+    while at < got.len() {
+        let end = std.bytes.find(got, at, got.len(), "\r\n\r\n")
+        if end == got.len() { out.push_str("(loose) ${show_bytes(got[at..])}\n"); break }
+        let head = show_bytes(got[at..end]).replace("<0x0d>\n", "\n")
+        at = end + 4
+        let length: Option<u64> = .None
+        let chunked = false
+        let said = ""
+        for line in head.split("\n") {
+            let low = std.text.lower(line)
+            if low.starts_with("date: ") && is_now(line[6..]) { said.push("${line[..6].clone()}<now>\n") } else { said.push("$line\n") }
+            if low.starts_with("content-length: ") { length = (try std.text.parse_u64(line[16..])).ok() }
+            if low == "transfer-encoding: chunked" { chunked = true }
+        }
+        let early = head.starts_with("HTTP/1.1 1")
+        if early || head.starts_with("HTTP/1.1 204") || head.starts_with("HTTP/1.1 304") || bodiless { if !early { bodiless = false }; out.push_str("$said\n"); continue }
+        let body = std.bytes.Bytes.new()
+        if chunked {
+            let ended = false
+            while at < got.len() {
+                let line = std.bytes.find(got, at, got.len(), "\r\n")
+                let size = hex_value(got[at..line]) ?? break
+                if line + 2 + size + 2 > got.len() { break }
+                body.push_bytes(got[line + 2..line + 2 + size])
+                at = line + 2 + size + 2
+                if size == 0 { ended = true; break }
+            }
+            if !ended { said.push("(the chunks have not ended)\n") }
+        } else {
+            let stop = std.num.min(at + (length ?? got.len()), got.len())
+            body.push_bytes(got[at..stop])
+            if length is .Some(n) { if stop - at < n { said.push("(the body is short)\n") } }
+            at = stop
+        }
+        let text = std.bytes.Bytes.new()
+        for line in show_bytes(body.view_of()).split("\n") { text.push_str("${tidy(line, drew)}\n") }
+        let shown = text.to_str() ?? "(not text)"
+        // The length of a draw depends on its cards, but it has to be the length of what came.
+        if drew && shown.contains(" valid cards") && length == .Some(body.len()) { said = said.replace("ength: ${body.len()}\n", "ength: <right>\n") }
+        out.push_str("$said\n$shown")
+    }
+    out.push_str(if closed { "(closed)" } else { "(open)" })
+    out.to_str() ?? "(not text)"
+}
+
+priv fn hex_value(text: [u8]) -> Option<u64> {
+    if text.is_empty() || text.len() > 8 { return .None }
+    let n: u64 = 0
+    for b in text {
+        let d = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { return .None }
+        n = n * 16 + d.to_u64()
+    }
+    .Some(n)
+}
+
+/// Whether `text` is an HTTP date within the last minute.
+priv fn is_now(text: str) -> bool needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns / 1000000000
+    for ago in 0..60 { if date_text(now - ago.to_i64()) == text { return true } }
+    false
+}
+
+/// The HTTP form of a time in seconds since 1970.
+priv fn date_text(seconds: i64) -> str {
+    let days: [str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    let months: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let (day, rest) = (seconds / 86400, seconds % 86400)
+    let d = std.time.civil_from_days(day)
+    "${days[(day % 7).to_u64()]}, ${two(d.day.to_i64())} ${months[d.month.to_u64() - 1]} ${d.year} ${two(rest / 3600)}:${two(rest / 60 % 60)}:${two(rest % 60)} GMT"
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+test "dates and chunks" {
+    assert date_text(784111777) == "Sun, 06 Nov 1994 08:49:37 GMT"
+    provide { std.sys.Host } {
+        assert describe("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n1\r\nd\r\n0\r\n\r\n", false, false, true) == "HTTP/1.1 200 OK\nTransfer-Encoding: chunked\n\nabcd\n(closed)"
+    }
+}

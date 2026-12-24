@@ -1,0 +1,341 @@
+/// The requests that the comparison sends. Only input is here: the expected replies are recorded.
+namespace parity
+
+/// One message, sent on its own over stdio and as an HTTP body.
+pub struct Message { pub name: str, pub text: Vec<u8> }
+
+/// Messages that arrive together: in one chunk over stdio, in one batch over HTTP.
+pub struct Group { pub name: str, pub lines: Vec<str> }
+
+/// The writes to a fresh stdio server, each a chunk of its own, before its input ends.
+pub struct Session { pub name: str, pub chunks: Vec<Vec<u8>> }
+
+/// The bytes of one HTTP connection. `@PORT@` stands for the port.
+pub struct Exchange { pub name: str, pub data: Vec<u8> }
+
+/// A server's environment and the requests to send it, one connection each.
+pub struct Setup { pub name: str, pub env: Vec<str>, pub requests: Vec<Vec<u8>> }
+
+const INFO: str = r#"{"name":"parity","version":"1"}"#
+const GOOD: str = "tarot://card/major/0"
+const HOST: str = "127.0.0.1:@PORT@"
+const MCP_ACCEPT: str = "application/json, text/event-stream"
+const BOTH_KINDS: [str; 6] = ["ping", "tools/list", "prompts/list", "tools/call", "nope", "initialize"]
+
+/// A JSON string of `s`.
+priv fn quote(s: str) -> str { std.json.encode(s) }
+
+priv fn request(id: str, method: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${quote(method)}}" }
+
+priv fn request_with(id: str, method: str, params: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":${quote(method)},\"params\":$params}"
+}
+
+priv fn note(method: str, params: str) -> str {
+    if params.is_empty() { "{\"jsonrpc\":\"2.0\",\"method\":${quote(method)}}" } else { "{\"jsonrpc\":\"2.0\",\"method\":${quote(method)},\"params\":$params}" }
+}
+
+/// A tool call whose arguments are the JSON text `args`, or without arguments if that's empty.
+priv fn call(id: str, tool: str, args: str) -> str {
+    let more = if args.is_empty() { "" } else { ",\"arguments\":$args" }
+    request_with(id, "tools/call", "{\"name\":${quote(tool)}$more}")
+}
+
+priv fn init(id: str, version: str, caps: str, info: str) -> str {
+    request_with(id, "initialize", "{\"protocolVersion\":${quote(version)},\"capabilities\":$caps,\"clientInfo\":$info}")
+}
+
+priv fn five() -> str { request("5", "ping") }
+
+priv fn six() -> str { request("6", "ping") }
+
+priv fn good_init(id: str) -> str { init(id, "2025-11-25", "{}", INFO) }
+
+priv fn cancel(id: str) -> str { note("notifications/cancelled", "{\"requestId\":$id}") }
+
+/// The URI of card `i` of the 156 that have an image: upright ones first.
+pub fn card_uri(i: u64) -> str {
+    let n = i % 78
+    let turned = if i >= 78 { "/reversed" } else { "" }
+    if n < 22 { return "tarot://card/major/$n$turned" }
+    "tarot://card/minor/${SUITS[(n - 22) / 14]}/${VALUES[(n - 22) % 14]}$turned"
+}
+
+priv fn uri_list(from: u64, to: u64) -> str {
+    let all: Vec<str> = []
+    for i in from..to { all.push(quote(card_uri(i))) }
+    "{\"uris\":[${std.text.join(all, ",")}]}"
+}
+
+priv fn add(mut to: Vec<Message>, name: str, text: str) { to.push(Message { name: name.clone(), text: std.bytes.of_str(text) }) }
+
+pub fn messages() -> Vec<Message> {
+    let c: Vec<Message> = []
+    add_initialize(mut c)
+    add_ids(mut c)
+    add_methods(mut c)
+    add_envelopes(mut c)
+    add_grammar(mut c)
+    add_draws(mut c)
+    add_calls(mut c)
+    add_images(mut c)
+    c
+}
+
+priv fn add_initialize(mut c: Vec<Message>) {
+    for v in ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07", "2024-01-01", "2099-01-01", "", "é"] {
+        add(mut c, "init version '$v'", init("1", v, "{}", INFO))
+    }
+    add(mut c, "init no params", request("1", "initialize"))
+    let params: [(str, str)] = [
+        ("no version", r#"{"capabilities":{},"clientInfo":{"name":"a","version":"b"}}"#), ("empty", "{}"),
+        ("types", r#"{"protocolVersion":5,"capabilities":[],"clientInfo":"x"}"#), ("nulls", r#"{"protocolVersion":null,"capabilities":null,"clientInfo":null}"#),
+        ("task", r#"{"protocolVersion":"x","capabilities":{},"clientInfo":{"name":"a","version":"b"},"task":{}}"#),
+        ("bad task", r#"{"protocolVersion":"x","capabilities":{},"clientInfo":{"name":"a","version":"b"},"task":5}"#),
+        ("wrong order", r#"{"clientInfo":{"version":1,"name":2},"capabilities":{"roots":1,"experimental":2},"protocolVersion":3}"#),
+    ]
+    for (n, p) in params { add(mut c, "init params $n", request_with("1", "initialize", p)) }
+    let caps: [(str, str)] = [
+        ("full", r#"{"roots":{"listChanged":true},"sampling":{"context":{},"tools":{}},"elicitation":{"form":{"applyDefaults":true},"url":{}},"tasks":{"list":{},"cancel":{},"requests":{"sampling":{"createMessage":{}},"elicitation":{"create":{}}}},"experimental":{"x":{}},"extensions":{"a/b":{}},"unknown":5}"#),
+        ("empty elicitation", r#"{"elicitation":{}}"#),
+        ("all wrong", r#"{"experimental":1,"sampling":2,"elicitation":3,"roots":4,"tasks":5,"extensions":6}"#),
+        ("all null", r#"{"experimental":null,"sampling":null,"elicitation":null,"roots":null,"tasks":null,"extensions":null}"#),
+        ("all arrays", r#"{"experimental":[],"sampling":[],"elicitation":[],"roots":[],"tasks":[],"extensions":[]}"#),
+        ("all strings", r#"{"experimental":"","sampling":"","elicitation":"","roots":"","tasks":"","extensions":""}"#),
+        ("inner wrong", r#"{"experimental":{"a":1,"b":"x","c":{},"d":null,"e":[],"f":true},"sampling":{"context":1,"tools":"x"},"elicitation":{"form":1,"url":2},"roots":{"listChanged":1},"tasks":{"list":1,"cancel":"a","requests":3},"extensions":{"k":false}}"#),
+        ("inner wrong 2", r#"{"elicitation":{"form":{"applyDefaults":1},"url":null},"tasks":{"requests":{"sampling":1,"elicitation":2}}}"#),
+        ("inner wrong 3", r#"{"elicitation":{"form":[],"url":[]},"tasks":{"requests":{"sampling":{"createMessage":1},"elicitation":{"create":2}}}}"#),
+        ("form null", r#"{"elicitation":{"form":null}}"#), ("form string", r#"{"elicitation":{"form":"s"}}"#), ("url only", r#"{"elicitation":{"url":5}}"#),
+        ("elicitation other", r#"{"elicitation":{"other":1}}"#), ("elicitation defaults null", r#"{"elicitation":{"form":{"applyDefaults":null,"x":1}}}"#),
+        ("inner nulls", r#"{"sampling":{"context":null,"tools":null},"roots":{"listChanged":null},"tasks":{"list":null,"cancel":null,"requests":null}}"#),
+        ("numeric keys", r#"{"experimental":{"b":1,"2":1,"1":1,"a":1,"01":1,"4294967295":1,"4294967294":1}}"#),
+        ("proto keys", r#"{"experimental":{"__proto__":1,"constructor":2}}"#), ("odd keys", r#"{"extensions":{"":1,"\ud800":2,"a\"\n":3}}"#),
+    ]
+    for (n, p) in caps { add(mut c, "init caps $n", init("1", "2025-11-25", p, INFO)) }
+    let infos: [(str, str)] = [
+        ("empty", "{}"), ("types", r#"{"name":1,"version":2,"title":3,"websiteUrl":4,"description":5,"icons":6}"#),
+        ("icons", r#"{"name":"a","version":"b","icons":[{},5,{"src":1,"mimeType":2,"sizes":3,"theme":"red"},{"src":"x","sizes":["1x1",5,null],"theme":7},{"src":"ok","theme":"dark"},null]}"#),
+        ("good", r#"{"name":"a","version":"b","title":"t","websiteUrl":"u","description":"d","icons":[],"more":1}"#),
+        ("array", "[]"), ("nulls", r#"{"name":null,"version":null,"title":null,"icons":null,"websiteUrl":null,"description":null}"#),
+        ("icons object", r#"{"name":"a","version":"b","icons":{}}"#),
+    ]
+    for (n, p) in infos { add(mut c, "init info $n", init("1", "2025-11-25", "{}", p)) }
+    add(mut c, "init bad caps and info", init("1", "x", r#"{"roots":1}"#, r#"{"name":1}"#))
+}
+
+priv fn add_ids(mut c: Vec<Message>) {
+    let ids: [str] = [
+        "0", "-0", "-1", "1.0", "1e2", "1.5", "9007199254740991", "9007199254740992", "-9007199254740991", "-9007199254740992", "9007199254740991.4", "1e400", "null", "true",
+        "[]", "{}", r#""""#, r#""a""#, r#""1""#, r#""\u00e9\n\"\\\/\u0001\u007f\u2028""#, r#""\ud83d\ude00""#, r#""\ud800""#, r#""\udc00x""#, r#""\ud800\ud800\udc00""#,
+        r#""\ud800\u0041""#, r#""é""#, "0.1e1", "100000000000000000000", "123456789012", "1e-400", "-1e-400",
+    ]
+    for t in ids {
+        add(mut c, "id $t", request(t, "ping"))
+        add(mut c, "unknown method id $t", request(t, "nope"))
+    }
+}
+
+priv fn add_methods(mut c: Vec<Message>) {
+    let methods: [str] = [
+        "ping", "tools/list", "prompts/list", "nope", "", "prompts/get", "resources/list", "resources/templates/list", "completion/complete", "logging/setLevel", "tasks/list", "tasks/get",
+        "notifications/initialized", "notifications/cancelled", "Ping", "tools/list ", "toString",
+    ]
+    for m in methods {
+        add(mut c, "method '$m'", request("1", m))
+        add(mut c, "method with params '$m'", request_with("1", m, "{}"))
+        add(mut c, "method with task '$m'", request_with("1", m, r#"{"task":{"ttl":5,"x":1}}"#))
+    }
+    let params: [(str, str)] = [
+        ("cursor", r#"{"cursor":"abc"}"#), ("cursor number", r#"{"cursor":5}"#), ("cursor null", r#"{"cursor":null}"#), ("cursor empty", r#"{"cursor":""}"#), ("extra", r#"{"zzz":1}"#),
+        ("bad task", r#"{"task":5}"#), ("task ttl string", r#"{"task":{"ttl":"x"}}"#), ("task ttl null", r#"{"task":{"ttl":null}}"#), ("task ttl infinite", r#"{"task":{"ttl":1e999}}"#),
+        ("task ttl float", r#"{"task":{"ttl":1.5}}"#), ("task null", r#"{"task":null}"#), ("task array", r#"{"task":[]}"#), ("meta", r#"{"_meta":{}}"#),
+        ("meta token", r#"{"_meta":{"progressToken":"t"}}"#), ("meta token int", r#"{"_meta":{"progressToken":5}}"#), ("meta token float", r#"{"_meta":{"progressToken":5.5}}"#),
+        ("meta token null", r#"{"_meta":{"progressToken":null}}"#), ("meta null", r#"{"_meta":null}"#), ("meta array", r#"{"_meta":[]}"#), ("meta string", r#"{"_meta":"x"}"#),
+        ("meta other", r#"{"_meta":{"x":[1]}}"#), ("meta related", r#"{"_meta":{"io.modelcontextprotocol/related-task":{"taskId":"t"}}}"#),
+        ("meta related bad", r#"{"_meta":{"io.modelcontextprotocol/related-task":{}}}"#), ("meta related type", r#"{"_meta":{"io.modelcontextprotocol/related-task":5}}"#),
+        ("proto cursor", r#"{"__proto__":{"cursor":5}}"#), ("proto task", r#"{"__proto__":{"task":{}}}"#), ("array", "[]"), ("string", "\"x\""), ("number", "5"), ("null", "null"),
+    ]
+    for (n, p) in params { for m in BOTH_KINDS { add(mut c, "params $n to $m", request_with("7", m, p)) } }
+}
+
+priv fn add_envelopes(mut c: Vec<Message>) {
+    let all: [(str, str)] = [
+        ("no jsonrpc", r#"{"id":1,"method":"ping"}"#), ("jsonrpc 1.0", r#"{"jsonrpc":"1.0","id":1,"method":"ping"}"#), ("jsonrpc number", r#"{"jsonrpc":2.0,"id":1,"method":"ping"}"#),
+        ("extra key", r#"{"jsonrpc":"2.0","id":1,"method":"ping","x":1}"#), ("method number", r#"{"jsonrpc":"2.0","id":1,"method":5}"#), ("no method", r#"{"jsonrpc":"2.0","id":1}"#),
+        ("method null", r#"{"jsonrpc":"2.0","id":1,"method":null}"#), ("result", r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+        ("result and method", r#"{"jsonrpc":"2.0","id":1,"result":{},"method":"ping"}"#), ("result bad", r#"{"jsonrpc":"2.0","id":1,"result":5}"#),
+        ("result bad meta", r#"{"jsonrpc":"2.0","id":1,"result":{"_meta":5}}"#), ("result no id", r#"{"jsonrpc":"2.0","result":{}}"#),
+        ("error", r#"{"jsonrpc":"2.0","id":1,"error":{"code":1,"message":"x"}}"#), ("error no id", r#"{"jsonrpc":"2.0","error":{"code":1,"message":"x","data":[1],"y":2}}"#),
+        ("error bad", r#"{"jsonrpc":"2.0","id":1,"error":{"code":1.5,"message":"x"}}"#), ("error null id", r#"{"jsonrpc":"2.0","id":null,"error":{"code":1,"message":"x"}}"#),
+        ("error no message", r#"{"jsonrpc":"2.0","id":1,"error":{"code":1}}"#), ("duplicate keys", r#"{"jsonrpc":"1.0","jsonrpc":"2.0","id":1,"id":2,"method":"nope","method":"ping"}"#),
+        ("escaped keys", r#"{"\u006asonrpc":"2.0","i\u0064":1,"method":"\u0070ing"}"#), ("proto key", r#"{"jsonrpc":"2.0","id":1,"method":"ping","__proto__":{}}"#),
+        ("string", "\"x\""), ("number", "5"), ("null", "null"), ("true", "true"), ("empty object", "{}"), ("empty array", "[]"),
+        ("batch of one", r#"[{"jsonrpc":"2.0","id":1,"method":"ping"}]"#), ("batch of two", r#"[{"jsonrpc":"2.0","id":1,"method":"ping"},{"jsonrpc":"2.0","id":2,"method":"nope"}]"#),
+        ("batch in batch", r#"[[{"jsonrpc":"2.0","id":1,"method":"ping"}]]"#),
+        ("notification", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), ("unknown notification", r#"{"jsonrpc":"2.0","method":"nope"}"#),
+        ("ping notification", r#"{"jsonrpc":"2.0","method":"ping"}"#), ("call notification", r#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"get_full_deck"}}"#),
+        ("init notification", r#"{"jsonrpc":"2.0","method":"initialize","params":{"protocolVersion":"x","capabilities":{},"clientInfo":{"name":"a","version":"b"}}}"#),
+        ("notification bad meta", r#"{"jsonrpc":"2.0","method":"notifications/initialized","params":{"_meta":1}}"#),
+        ("cancel nothing", r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":5,"reason":"x"}}"#), ("cancel bad", r#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#),
+        ("progress", r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":1,"progress":1}}"#),
+        ("progress bad", r#"{"jsonrpc":"2.0","method":"notifications/progress","params":{}}"#),
+    ]
+    for (n, t) in all { add(mut c, "envelope $n", t) }
+}
+
+/// JSON's own rules. Each text is a ping, so that a parser that accepts it sends a reply.
+priv fn add_grammar(mut c: Vec<Message>) {
+    let ping = request("1", "ping")
+    let all: [(str, str)] = [
+        ("spaces", " \t { \"jsonrpc\" : \"2.0\" , \"id\" : 1 , \"method\" : \"ping\" } \t "), ("trailing comma", r#"{"jsonrpc":"2.0","id":1,"method":"ping",}"#),
+        ("single quotes", "{'jsonrpc':'2.0','id':1,'method':'ping'}"), ("truncated", r#"{"jsonrpc":"2.0","id":1,"method":"pi"#), ("not json", "hello"), ("empty", ""), ("blank", "   "),
+        ("missing colon", r#"{"jsonrpc" "2.0"}"#), ("number key", "{1:2}"), ("array holes", r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":[1,,2]}}"#),
+        ("array trailing comma", r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":[1,]}}"#), ("unbalanced", r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":[1}}"#),
+        ("literals", r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":[true,false,null,-1.5E+3,""]}}"#), ("bad literal", r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":[nul]}}"#),
+        ("long literal", r#"{"jsonrpc":"2.0","id":1,"method":"ping","params":{"x":[truex]}}"#),
+    ]
+    for (n, t) in all { add(mut c, "json $n", t) }
+    for (n, before, after) in [
+        ("nbsp", "\u{a0}", ""), ("bom", "\u{feff}", ""), ("trailing text", "", " x"), ("trailing bracket", "", "]"), ("comment", "/**/", ""), ("vertical tab", "\u{b}", ""), ("nul", "", "\0"),
+        ("second value", "", "{}"), ("form feed", "\u{c}", ""),
+    ] { add(mut c, "json $n", "$before$ping$after") }
+    for t in [
+        "01", "-01", "+1", "1.", ".5", "-", "1e", "1e+", "1E+1", "10e-1", "0x1", "NaN", "Infinity", "-Infinity", "True", "1_0", r#""\x41""#, r#""\u12""#, r#""\u12g4""#, r#""\u00E9\u00AB""#, "\"a\tb\"", "\"a\u{7f}b\"",
+        r#""\b\f\n\r\t\"\\\/\u0000\u001f\u000b""#, r#""abc"#, r#""\"#, "\"\u{2028}\"", r#"'a'"#, "\"a\u{1}\"",
+    ] { add(mut c, "json id ${show_bytes(t)}", request(t, "ping")) }
+    let deep = "${"[".repeat(500)}1${"]".repeat(500)}"
+    add(mut c, "json deep arrays", request_with("1", "ping", "{\"x\":$deep}"))
+    add(mut c, "json deep objects", request_with("1", "ping", "${"{\"a\":".repeat(300)}1${"}".repeat(300)}"))
+    add(mut c, "json very deep", request_with("1", "ping", "{\"x\":${"[".repeat(100000)}${"]".repeat(100000)}}"))
+}
+
+priv fn add_draws(mut c: Vec<Message>) {
+    add(mut c, "draw no arguments", call("1", "draw_cards", ""))
+    let all: [str] = [
+        "{}", r#"{"count":1}"#, r#"{"count":3}"#, r#"{"count":78}"#, r#"{"count":0}"#, r#"{"count":79}"#, r#"{"count":-1}"#, r#"{"count":1.5}"#, r#"{"count":"3"}"#, r#"{"count":""}"#, r#"{"count":null}"#,
+        r#"{"count":true}"#, r#"{"count":false}"#, r#"{"count":[]}"#, r#"{"count":[3]}"#, r#"{"count":[[1,null],"a",{},[],true,[null],-0,1e21]}"#, r#"{"count":{}}"#, r#"{"count":{"toString":1}}"#,
+        r#"{"count":{"valueOf":1}}"#, r#"{"count":[1,{"toString":1}]}"#, r#"{"count":{"toString":null}}"#, r#"{"count":"é\n\"\\ 😀"}"#, r#"{"count":{"__proto__":{"toString":1}}}"#,
+        r#"{"count":{"__proto__":null}}"#, r#"{"count":78,"reversals":true}"#, r#"{"count":78,"reversals":false}"#, r#"{"count":78,"reversals":null}"#, r#"{"count":78,"reversals":0}"#, r#"{"count":78,"reversals":1}"#,
+        r#"{"count":78,"reversals":-0}"#, r#"{"count":78,"reversals":1e-999}"#, r#"{"count":78,"reversals":""}"#, r#"{"count":78,"reversals":"false"}"#, r#"{"count":78,"reversals":[]}"#,
+        r#"{"count":78,"reversals":{}}"#, r#"{"count":2,"nope":[1,2]}"#, r#"{"Count":5}"#, r#"{"__proto__":{"count":99}}"#, r#"{"count":99,"count":0}"#, r#"{"count":"\udead"}"#, r#"{"count":0,"reversals":5}"#,
+    ]
+    for a in all { add(mut c, "draw $a", call("1", "draw_cards", a)) }
+    for n in [
+        "3.0", "3e0", "0.3e1", "1e21", "1e400", "-1e400", "-0", "0.1", "1e-7", "123456789012345680000", "1.7976931348623157e308", "5e-324", "100000000000000000000000", "0.000001", "0.0000001234", "1234.5678",
+        "0.30000000000000004", "9007199254740993", "-1.5e-9", "1e20", "1.25e21", "78.00000000000001", "2.0000000000000001", "4.35", "0.00001", "123e-20", "33333333333333333333.3", "2.2250738585072014e-308",
+        "4.9e-324", "2.4e-324", "1e23", "-123.456e5", "99999999999999990000", "999999999999999900000", "9999999999999999000000", "12345678901234567890123",
+    ] { add(mut c, "draw count $n", call("1", "draw_cards", "{\"count\":$n}")) }
+}
+
+priv fn add_calls(mut c: Vec<Message>) {
+    add(mut c, "deck", call("1", "get_full_deck", ""))
+    add(mut c, "deck with arguments", call("1", "get_full_deck", r#"{"x":1}"#))
+    for a in ["null", "[]", "5", "\"x\"", "true"] { for t in ["get_full_deck", "draw_cards", "fetch_images", "nope"] { add(mut c, "arguments $a to $t", call("1", t, a)) } }
+    for t in ["nope", "", "Draw_Cards", "draw_cards ", "toString", "é\n\"\\\u{2028}\u{7f}\u{1}/"] { add(mut c, "unknown tool ${show_bytes(t)}", call("1", t, "{}")) }
+    let all: [(str, str)] = [
+        ("empty params", "{}"), ("name number", r#"{"name":5,"arguments":null,"task":1}"#), ("name null", r#"{"name":null}"#), ("extra", r#"{"name":"get_full_deck","zzz":1}"#), ("surrogate", r#"{"name":"\ud800"}"#),
+        ("proto name", r#"{"__proto__":{"name":"get_full_deck"}}"#), ("task", r#"{"name":"get_full_deck","task":{}}"#), ("bad task", r#"{"name":"get_full_deck","task":[]}"#),
+        ("task null", r#"{"name":"get_full_deck","task":null}"#), ("task ttl", r#"{"name":"nope","task":{"ttl":"1"}}"#), ("arguments first", r#"{"arguments":5,"name":5}"#),
+    ]
+    for (n, p) in all { add(mut c, "call $n", request_with("1", "tools/call", p)) }
+    add(mut c, "call no params", request("1", "tools/call"))
+}
+
+priv fn add_images(mut c: Vec<Message>) {
+    let sets: [(str, str)] = [
+        ("one", r#"["tarot://card/major/0"]"#), ("reversed", r#"["tarot://card/major/0/reversed"]"#), ("minor", r#"["tarot://card/minor/cups/10"]"#), ("empty", "[]"),
+        ("repeated", r#"["tarot://card/major/0","tarot://card/major/0"]"#), ("mixed", r#"["tarot://card/major/0","bad",null,"tarot://card/minor/wands/ace/reversed",5,{},[],true]"#),
+        ("string", r#""tarot://card/major/0""#), ("null", "null"), ("false", "false"), ("true", "true"), ("zero", "0"), ("object", r#"{"0":"tarot://card/major/0","length":1}"#), ("empty string", "\"\""),
+        ("nested", r#"[["tarot://card/major/0"]]"#), ("startsWith", r#"[{"startsWith":1}]"#), ("eleven bad", "[1,1,1,1,1,1,1,1,1,1,1]"), ("surrogate", r#"["\ud800","tarot://card/major/\u0030"]"#),
+    ]
+    for (n, u) in sets { add(mut c, "fetch $n", call("1", "fetch_images", "{\"uris\":$u}")) }
+    add(mut c, "fetch ten", call("1", "fetch_images", uri_list(73, 83)))
+    add(mut c, "fetch eleven", call("1", "fetch_images", uri_list(0, 11)))
+    add(mut c, "fetch no arguments", call("1", "fetch_images", ""))
+    add(mut c, "fetch empty arguments", call("1", "fetch_images", "{}"))
+    add(mut c, "fetch extra", call("1", "fetch_images", r#"{"x":1,"uris":["x"]}"#))
+    add(mut c, "fetch long text", call("1", "fetch_images", "{\"uris\":[\"${"x".repeat(100000)}\"]}"))
+    let odd: [str] = [
+        "", "tarot://", "tarot://card/", "tarot://card", "tarot://card/major", "tarot://card/major/", "tarot://card/major/22", "tarot://card/major/-1", "tarot://card/major/1.0", "tarot://card/major/00",
+        "tarot://card/major/021", "tarot://card/major/0000000000000000000000000000021", "tarot://card/major/99999999999999999999999999", "tarot://card/major/4294967296", "tarot://card/major/18446744073709551616",
+        "tarot://card/major/1 ", "tarot://card/major/ 1", "tarot://card/major/1\n", "tarot://card/major/٣", "tarot://card/major/+1", "tarot://card/major/1e1", "tarot://card/major/0x1", "tarot://card/major/0/",
+        "tarot://card/major/0/reversed/", "tarot://card/major/0/reversed/reversed", "tarot://card/major/0/Reversed", "tarot://card/major/reversed", "tarot://card/reversed", "tarot://card//0", "tarot://card/major//0",
+        "tarot://card/major/../0", "tarot://card/major/../../../etc/passwd", "tarot://card/major/%30", "tarot://card/major/0?x", "tarot://card/major/0#x", "TAROT://card/major/0", "tarot://CARD/major/0",
+        "tarot://card/MAJOR/0", " tarot://card/major/0", "tarot://card/minor", "tarot://card/minor/", "tarot://card/minor/cups", "tarot://card/minor/cups/", "tarot://card/minor//ace", "tarot://card/minor/CUPS/ACE",
+        "tarot://card/minor/Cups/King/reversed", "tarot://card/minor/cups/\u{212a}ing", "tarot://card/minor/cups/\u{212a}NIGHT/reversed", "tarot://card/minor/cups/1", "tarot://card/minor/cups/11",
+        "tarot://card/minor/cups/14", "tarot://card/minor/cups/01", "tarot://card/minor/cups/ten", "tarot://card/minor/cups/ace/x", "tarot://card/minor/coins/ace", "tarot://card/minor/cups/ace/../king",
+        "tarot://card/minor/../cups/ace", "tarot://card/minor/\u{17f}words/ace", "tarot://card/minor/toString/ace", "tarot://card/minor/cups/constructor", "tarot://card/fool", "major_arcana_fool.png",
+        "../../package.json", "tarot://card/major/0\0", "tarot://card/major/0\\..", "file:///etc/passwd", "é\n\"\\😀", "tarot://card/minor/swords/reversed", "tarot://card/minor/swords/reversed/reversed",
+    ]
+    let at: u64 = 0
+    while at < odd.len() {
+        let end = std.num.min(at + 10, odd.len())
+        let quoted: Vec<str> = []
+        for i in at..end { quoted.push(quote(odd[i])) }
+        add(mut c, "fetch odd $at", call("1", "fetch_images", "{\"uris\":[${std.text.join(quoted, ",")}]}"))
+        at = end
+    }
+}
+
+pub fn groups() -> Vec<Group> {
+    let g: Vec<Group> = []
+    let kinds: [(str, str)] = [
+        ("ping", request("\"ping\"", "ping")), ("init", good_init("\"init\"")), ("tools", request("\"tools\"", "tools/list")), ("prompts", request("\"prompts\"", "prompts/list")),
+        ("deck", call("\"deck\"", "get_full_deck", "")), ("error", call("\"error\"", "zz", "")), ("fetch", call("\"fetch\"", "fetch_images", r#"{"uris":["x"]}"#)),
+        ("badcall", request_with("\"badcall\"", "tools/call", "{}")), ("badlist", request_with("\"badlist\"", "tools/list", r#"{"cursor":1}"#)),
+        ("task", request_with("\"task\"", "ping", r#"{"task":{}}"#)), ("unknown", request("\"unknown\"", "nope")),
+    ]
+    let all: Vec<str> = []
+    let calm: Vec<str> = []
+    for (n, text) in kinds {
+        all.push(text.clone())
+        if n != "init" { calm.push(text.clone()) }
+        g.push(Group { name: "ping, $n, ping", lines: [request("\"p\"", "ping"), text.clone(), request("\"q\"", "ping")] })
+    }
+    g.push(Group { name: "all kinds", lines: all.clone() })
+    all.reverse()
+    g.push(Group { name: "all kinds reversed", lines: move all })
+    g.push(Group { name: "all but init", lines: calm.clone() })
+    calm.reverse()
+    g.push(Group { name: "all but init reversed", lines: move calm })
+    let more: [(str, [str])] = [
+        ("same id", [five(), request("5", "nope"), request_with("5", "tools/call", "{}")]), ("same id twice", [five(), five(), six()]), ("same id last", [six(), five(), five()]), ("same id, then another", [request("5", "nope"), five(), six()]),
+        ("int and string id", [five(), request("\"5\"", "ping")]), ("equal ids", [five(), request("5.0", "ping")]),
+        ("notifications", [note("notifications/initialized", ""), note("x", "")]), ("notification and request", [note("notifications/initialized", ""), five()]), ("one bad", [five(), "5", six()]),
+        ("two inits", [good_init("1"), good_init("2")]), ("init and a bad init", [good_init("1"), request("2", "initialize")]), ("init as notification", [note("initialize", "{}"), five()]),
+        ("responses", [r#"{"jsonrpc":"2.0","id":1,"result":{}}"#, r#"{"jsonrpc":"2.0","error":{"code":1,"message":"x"}}"#]),
+        ("response and request", [r#"{"jsonrpc":"2.0","id":5,"result":{}}"#, five()]), ("one of each", [five()]),
+        ("cancel ping", [five(), cancel("5")]), ("cancel deck", [call("5", "get_full_deck", ""), cancel("5")]), ("cancel bad call", [request_with("5", "tools/call", "{}"), cancel("5")]),
+        ("cancel unknown", [request("5", "nope"), cancel("5")]), ("cancel first", [cancel("5"), five()]), ("cancel other type", [five(), cancel("\"5\"")]), ("cancel zero", [request("0", "ping"), cancel("0")]),
+        ("cancel empty", [request("\"\"", "ping"), cancel("\"\"")]), ("cancel same id", [five(), call("5", "zz", ""), cancel("5")]), ("cancel bad id", [five(), cancel("null")]), ("cancel float", [five(), cancel("5.0")]),
+        ("cancel bad reason", [five(), note("notifications/cancelled", r#"{"requestId":5,"reason":1}"#)]), ("cancel with others", [request("4", "ping"), five(), cancel("5"), six()]),
+        ("cancel string", [request("\"a\"", "ping"), note("notifications/cancelled", r#"{"requestId":"a","reason":"r"}"#)]),
+        ("cancel as request", [five(), request_with("6", "notifications/cancelled", r#"{"requestId":5}"#)]), ("cancel without id", [five(), note("notifications/cancelled", "{}")]),
+    ]
+    for (n, lines) in more { g.push(Group { name: n.clone(), lines: [l.clone() for l in lines] }) }
+    g
+}
+
+pub fn sessions() -> Vec<Session> {
+    let p = "${request("1", "ping")}\n"
+    let q = "${request("2", "ping")}\n"
+    let s: Vec<Session> = []
+    let texts: [(str, [str])] = [
+        ("nothing", []), ("one", [p.clone()]), ("no newline at end", [p.clone(), q[..q.len() - 1].clone()]), ("ends mid-message", [p.clone(), q[..20].clone()]), ("crlf", ["${p.trim()}\r\n${q.trim()}\r\n"]), ("two crs", ["${p.trim()}\r\r\n"]),
+        ("cr only", ["${p.trim()}\r"]), ("blank lines", ["\n\n", p.clone(), "\n\r\n  \n", q.clone()]), ("split", [p[..9].clone(), p[9..30].clone(), p[30..].clone()]), ("split newline", [p[..p.len() - 1].clone(), "\n"]), ("three in one", ["$p$q$p"]),
+        ("one and a half", ["$p${q[..10].clone()}", q[10..].clone()]), ("after invalid", ["garbage\n", p.clone(), "{\n", q.clone()]), ("only invalid", ["garbage"]), ("signal", [p.clone()]),
+    ]
+    for (n, chunks) in texts { s.push(Session { name: n.clone(), chunks: [std.bytes.of_str(k) for k in chunks] }) }
+    let single: Vec<Vec<u8>> = []
+    for i in 0..p.len() { single.push([p.byte(i)]) }
+    s.push(Session { name: "byte by byte", chunks: move single })
+    s.push(Session { name: "split utf-8", chunks: [b"{\"jsonrpc\":\"2.0\",\"id\":\"\xc3", b"\xa9\",\"method\":\"ping\"}\n"] })
+    s.push(Session { name: "invalid utf-8", chunks: [b"{\"jsonrpc\":\"2.0\",\"id\":\"\xff\xc3(\xe2\x82\xf0\x9f\x98 \xed\xa0\x80\xc0\xaf\xf4\x90\x80\x80\",\"method\":\"ping\"}\n"] })
+    s.push(Session { name: "nine megabytes", chunks: [std.bytes.of_str("${request_with("1", "ping", "{\"x\":\"${"a".repeat(9437184)}\"}")}\n"), std.bytes.of_str(p)] })
+    s.push(Session { name: "too long", chunks: [std.bytes.of_str(p), std.bytes.of_str("${"x".repeat(11534336)}\n"), std.bytes.of_str(p)] })
+    s.push(Session { name: "too long without a newline", chunks: [std.bytes.of_str("x".repeat(11534336))] })
+    let images: Vec<Vec<u8>> = []
+    for i in 0..16 { images.push(std.bytes.of_str("${call("$i", "fetch_images", uri_list(i * 10, std.num.min(i * 10 + 10, 156)))}\n")) }
+    s.push(Session { name: "all images", chunks: move images })
+    s
+}

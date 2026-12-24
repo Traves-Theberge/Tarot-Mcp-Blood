@@ -1,0 +1,249 @@
+/// The checks that the reference makes of a message, and the reports of what is wrong with one.
+namespace tarot
+
+/// Problems found so far, as the text of a JSON array, and the path of the value being checked, each step as JSON.
+struct Report { out: std.bytes.Bytes, path: Vec<str> }
+
+/// The text of the problems, or nothing if there are none.
+priv fn Report.finish(move r: Report) -> Option<str> {
+    let Report { out, .. } = move r
+    if out.is_empty() { return .None }
+    out.push_str("\n]")
+    .Some(out.into_str_lossy())
+}
+
+priv fn Report.start(mut r: Report) {
+    r.out.push_str(if r.out.is_empty() { "[\n  {" } else { ",\n  {" })
+}
+
+priv fn Report.end(mut r: Report, message: str) {
+    r.out.push_str("\n    \"path\": [")
+    for i in 0..r.path.len() {
+        r.out.push_str(if i == 0 { "\n      " } else { ",\n      " })
+        r.out.push_str(r.path[i])
+    }
+    r.out.push_str("\n    ],\n    \"message\": ")
+    push_quoted(mut r.out, message)
+    r.out.push_str("\n  }")
+}
+
+/// Steps into the member `name`.
+priv fn Report.enter(mut r: Report, name: [u8]) {
+    let step = std.bytes.Bytes.new()
+    push_quoted(mut step, name)
+    r.path.push(step.into_str_lossy())
+}
+
+priv fn Report.leave(mut r: Report) { r.path.truncate(r.path.len() - 1) }
+
+priv fn name_of(d: Doc, v: Option<u64>) -> str {
+    match v {
+        .None => "undefined",
+        .Some(i) => match d.kind(i) { .Null => "null", .False | .True => "boolean", .Number => "number", .Text => "string", .Array => "array", .Object => "object" },
+    }
+}
+
+priv fn Report.wrong_type(mut r: Report, d: Doc, v: Option<u64>, want: str) {
+    r.start()
+    r.out.push_str("\n    \"expected\": \"$want\",\n    \"code\": \"invalid_type\",")
+    if want == "number" && name_of(d, v) == "number" { r.out.push_str("\n    \"received\": \"Infinity\",") }
+    r.end("Invalid input: expected $want, received ${name_of(d, v)}")
+}
+
+/// Checks that a value has a type, unless it may be missing and is.
+priv fn Report.check(mut r: Report, d: Doc, v: Option<u64>, want: str, optional: bool) -> bool {
+    if v is .None && optional { return false }
+    let has = name_of(d, v)
+    let fine = has == want || (want == "record" && has == "object")
+    if fine && want == "number" { if v is .Some(i) { fine = std.f64.is_finite(d.number(i)) } }
+    if !fine { r.wrong_type(d, v, want) }
+    fine
+}
+
+/// Checks the type of the member `name` of an object, and gives it when it is right.
+priv fn Report.member(mut r: Report, d: Doc, of: u64, name: str, want: str, optional: bool) -> Option<u64> {
+    let v = d.get(of, name)
+    r.enter(name)
+    let fine = r.check(d, v, want, optional)
+    r.leave()
+    if fine { v } else { .None }
+}
+
+/// Checks that a member, if it is there, is an object or array.
+priv fn Report.any_object(mut r: Report, d: Doc, of: u64, name: str) {
+    if d.get(of, name) is .Some(i) {
+        r.enter(name)
+        r.object_like(d, i)
+        r.leave()
+    }
+}
+
+priv fn Report.object_like(mut r: Report, d: Doc, i: u64) {
+    if d.kind(i) == .Object || d.kind(i) == .Array { return }
+    r.start()
+    r.out.push_str("\n    \"code\": \"custom\",")
+    r.end("Invalid input")
+}
+
+/// Checks that every member of a record is an object or array.
+priv fn Report.record_of_objects(mut r: Report, d: Doc, of: u64, name: str) {
+    if r.member(d, of, name, "record", true) is .Some(i) {
+        r.enter(name)
+        for p in d.properties(i) {
+            if std.bytes.eq(d.key_of(p), "__proto__") { continue }
+            r.enter(d.key_of(p))
+            r.object_like(d, p)
+            r.leave()
+        }
+        r.leave()
+    }
+}
+
+/// What is wrong with the parameters of a request, for each method that has any. `of` is the message.
+pub fn problems(d: Doc, of: u64, method: str) -> Option<str> {
+    let r = Report { out: std.bytes.Bytes.new(), path: [] }
+    match method {
+        "initialize" => if r.member(d, of, "params", "object", false) is .Some(p) { r.initialize(d, p) },
+        "tools/call" => if r.member(d, of, "params", "object", false) is .Some(p) {
+            r.path.push("\"params\"")
+            if r.member(d, p, "task", "object", true) is .Some(t) {
+                r.path.push("\"task\"")
+                let _ = r.member(d, t, "ttl", "number", true)
+                r.leave()
+            }
+            let _ = r.member(d, p, "name", "string", false)
+            let _ = r.member(d, p, "arguments", "record", true)
+        },
+        "tools/list" | "prompts/list" => if d.get(of, "params") is .Some(p) {
+            r.path.push("\"params\"")
+            let _ = r.member(d, p, "cursor", "string", true)
+        },
+        _ => {},
+    }
+    Report.finish(move r)
+}
+
+priv fn Report.initialize(mut r: Report, d: Doc, p: u64) {
+    r.path.push("\"params\"")
+    let _ = r.member(d, p, "protocolVersion", "string", false)
+    if r.member(d, p, "capabilities", "object", false) is .Some(c) {
+        r.path.push("\"capabilities\"")
+        r.capabilities(d, c)
+        r.leave()
+    }
+    if r.member(d, p, "clientInfo", "object", false) is .Some(i) {
+        r.path.push("\"clientInfo\"")
+        r.client_info(d, i)
+        r.leave()
+    }
+}
+
+priv fn Report.capabilities(mut r: Report, d: Doc, c: u64) {
+    r.record_of_objects(d, c, "experimental")
+    if r.member(d, c, "sampling", "object", true) is .Some(s) {
+        r.path.push("\"sampling\"")
+        r.any_object(d, s, "context")
+        r.any_object(d, s, "tools")
+        r.leave()
+    }
+    // This one has to be both an object of a certain form and a record, and is reported for each.
+    if r.member(d, c, "elicitation", "object", true) is .Some(e) {
+        r.path.push("\"elicitation\"")
+        if r.member(d, e, "form", "object", true) is .Some(f) {
+            r.path.push("\"form\"")
+            let _ = r.member(d, f, "applyDefaults", "boolean", true)
+            r.leave()
+        } else { let _ = r.member(d, e, "form", "record", true) }
+        r.any_object(d, e, "url")
+        r.leave()
+    } else { let _ = r.member(d, c, "elicitation", "record", true) }
+    if r.member(d, c, "roots", "object", true) is .Some(o) {
+        r.path.push("\"roots\"")
+        let _ = r.member(d, o, "listChanged", "boolean", true)
+        r.leave()
+    }
+    if r.member(d, c, "tasks", "object", true) is .Some(t) {
+        r.path.push("\"tasks\"")
+        r.any_object(d, t, "list")
+        r.any_object(d, t, "cancel")
+        if r.member(d, t, "requests", "object", true) is .Some(q) {
+            r.path.push("\"requests\"")
+            for (name, inner) in [("sampling", "createMessage"), ("elicitation", "create")] {
+                if r.member(d, q, name, "object", true) is .Some(s) {
+                    r.enter(name)
+                    r.any_object(d, s, inner)
+                    r.leave()
+                }
+            }
+            r.leave()
+        }
+        r.leave()
+    }
+    r.record_of_objects(d, c, "extensions")
+}
+
+priv fn Report.client_info(mut r: Report, d: Doc, i: u64) {
+    let _ = r.member(d, i, "name", "string", false)
+    let _ = r.member(d, i, "title", "string", true)
+    if r.member(d, i, "icons", "array", true) is .Some(icons) {
+        r.path.push("\"icons\"")
+        let n: u64 = 0
+        for icon in d.members(icons) {
+            r.path.push("$n")
+            if r.check(d, .Some(icon), "object", false) { r.icon(d, icon) }
+            r.leave()
+            n += 1
+        }
+        r.leave()
+    }
+    for (name, optional) in [("version", false), ("websiteUrl", true), ("description", true)] { let _ = r.member(d, i, name, "string", optional) }
+}
+
+priv fn Report.icon(mut r: Report, d: Doc, icon: u64) {
+    let _ = r.member(d, icon, "src", "string", false)
+    let _ = r.member(d, icon, "mimeType", "string", true)
+    if r.member(d, icon, "sizes", "array", true) is .Some(sizes) {
+        r.path.push("\"sizes\"")
+        let n: u64 = 0
+        for s in d.members(sizes) {
+            r.path.push("$n")
+            let _ = r.check(d, .Some(s), "string", false)
+            r.leave()
+            n += 1
+        }
+        r.leave()
+    }
+    if d.get(icon, "theme") is .Some(t) {
+        if d.kind(t) != .Text || !(std.bytes.eq(d.text_of(t), "light") || std.bytes.eq(d.text_of(t), "dark")) {
+            r.start()
+            r.out.push_str("\n    \"code\": \"invalid_value\",\n    \"values\": [\n      \"light\",\n      \"dark\"\n    ],")
+            r.path.push("\"theme\"")
+            r.end("Invalid option: expected one of \"light\"|\"dark\"")
+            r.leave()
+        }
+    }
+}
+
+/// Whether a value may be the `params` of a message or the `result` of a response.
+fn is_valid_params(d: Doc, i: u64) -> bool {
+    if d.kind(i) != .Object { return false }
+    let meta = d.get(i, "_meta") ?? return true
+    if d.kind(meta) != .Object { return false }
+    if d.get(meta, "progressToken") is .Some(t) { if !is_valid_id(d, t) { return false } }
+    if d.get(meta, "io.modelcontextprotocol/related-task") is .Some(t) {
+        let id = d.get(t, "taskId") ?? return false
+        return d.kind(id) == .Text
+    }
+    true
+}
+
+/// Whether a value may be the id of a request.
+fn is_valid_id(d: Doc, i: u64) -> bool { d.kind(i) == .Text || (d.kind(i) == .Number && is_safe_integer(d.number(i))) }
+
+/// Whether the parameters ask for the request to be run as a task.
+fn asks_for_task(d: Doc, params: u64) -> bool {
+    let task = d.get(params, "task") ?? return false
+    if d.kind(task) != .Object { return false }
+    let ttl = d.get(task, "ttl") ?? return true
+    d.kind(ttl) == .Number && std.f64.is_finite(d.number(ttl))
+}

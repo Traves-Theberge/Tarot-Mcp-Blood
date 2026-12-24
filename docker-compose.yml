@@ -1,0 +1,26 @@
+services:
+  tarot-mcp:
+    build: .
+    image: tarot-mcp-blood:latest
+    container_name: tarot-mcp-blood
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MCP_TRANSPORT: http
+      MCP_HTTP_HOST: 0.0.0.0
+      MCP_HTTP_PORT: "8787"
+      MCP_HTTP_PATH: /mcp
+      # Host header allowlist. The default covers loopback on MCP_HTTP_PORT, which matches the published port below.
+      # If you publish on a different host port, set this to what clients will send, e.g.
+      # MCP_ALLOWED_HOSTS: "127.0.0.1:9000,localhost:9000"
+    ports:
+      # Loopback only: nothing on the network can reach this.
+      - "127.0.0.1:${TAROT_PORT:-8787}:8787"
+    healthcheck:
+      test: ["CMD", "/app/tarot", "--health"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3

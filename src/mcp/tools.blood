@@ -1,0 +1,196 @@
+/// The three tools: what they are called with, and what they answer.
+namespace tarot
+
+/// Where the card images come from.
+pub service Artwork {
+    /// The PNG file with this name, or the reason why there is none.
+    fn png(file: str) -> std.Result<Vec<u8>, str>
+}
+
+/// The images in a folder.
+pub layer FolderArtwork(move folder: str): Artwork needs { std.sys.Fs } {
+    fn png(file: str) -> std.Result<Vec<u8>, str> {
+        let path = "$folder/$file"
+        match (try std.sys.Fs.read(path)) {
+            .Ok(bytes) => .Ok(move bytes),
+            .Err(e) => if e.kind == .NotFound { .Err("Image file not found: $file at $path") } else { .Err("Failed to load image for card: $file (${e.kind})") },
+        }
+    }
+}
+
+const MAX_IMAGES: u64 = 10
+
+/// The result of `tools/list`.
+const TOOL_LIST: [str; 15] = [
+    r#"{"tools":["#,
+    r#"{"name":"draw_cards","description":"Draw one or more random tarot cards from a shuffled 78-card deck. "#,
+    r#"Each card comes back as a display name, a tarot:// URI, and whether it fell "#,
+    r#"reversed — a reversed card has its own URI and its own upside-down artwork. To show the artwork, pass those URIs to fetch_images exactly as returned — "#,
+    r#"never construct a URI by hand.","#,
+    r#""inputSchema":{"type":"object","properties":{"count":{"type":"integer","description":"Number of cards to draw (1-78)","minimum":1,"maximum":78,"default":1},"#,
+    r#""reversals":{"type":"boolean","description":"Whether a card can fall reversed, at even odds. True by default, as a shuffled physical deck behaves. Set false for an upright-only reading.","default":true}}}},"#,
+    r#"{"name":"get_full_deck","description":"List all 78 tarot cards with their display names and tarot:// URIs. "#,
+    r#"Use this to look up the URI of a specific named card; use draw_cards for a random draw.","#,
+    r#""inputSchema":{"type":"object","properties":{}}},"#,
+    r#"{"name":"fetch_images","description":"Fetch the PNG artwork for tarot cards, returned as base64 image content. "#,
+    r#"Takes tarot:// URIs exactly as returned by draw_cards or get_full_deck (maximum 10 per call). Call this after drawing, only when the artwork is actually going to be shown.","#,
+    r#""inputSchema":{"type":"object","properties":{"#,
+    r#""uris":{"type":"array","description":"Array of tarot card URIs to fetch images for","minItems":1,"maxItems":10,"#,
+    r#""items":{"type":"string","pattern":"^tarot://card/(major/(1[0-9]|2[01]|[0-9])|minor/(wands|pentacles|swords|cups)/(ace|2|3|4|5|6|7|8|9|10|page|knight|queen|king))(/reversed)?$"}}},"required":["uris"]}}]}"#,
+]
+
+/// One of the images asked for: a card, or what is wrong with the request for it.
+pub enum Wanted { Image(Card), Wrong(Vec<u8>) }
+
+/// A tool call that has been read and only needs doing.
+pub enum Call { Draw { count: u64, reversals: bool }, Deck, Fetch(Vec<Wanted>), Wrong(Vec<u8>) }
+
+priv fn wrong(why: str) -> Call { Call.Wrong(std.bytes.of_str(why)) }
+
+/// A problem with the text that has it.
+priv fn about(problem: str, text: [u8]) -> Vec<u8> {
+    let why = std.bytes.Bytes.new()
+    why.push_str(problem)
+    why.push_bytes(text)
+    why.into_vec()
+}
+
+/// Reads the parameters of `tools/call`. They have the right form already: a name and perhaps an object of arguments.
+pub fn read_call(d: Doc, params: u64) -> Call {
+    let name = d.text_of(d.get(params, "name") ?? return wrong("Unknown tool: undefined"))
+    let args = d.get(params, "arguments")
+    if std.bytes.eq(name, "draw_cards") { return read_draw(d, args) }
+    if std.bytes.eq(name, "get_full_deck") { return .Deck }
+    if std.bytes.eq(name, "fetch_images") { return read_fetch(d, args) }
+    Call.Wrong(about("Unknown tool: ", name))
+}
+
+/// An argument, unless it is missing or null.
+priv fn argument(d: Doc, args: Option<u64>, name: str) -> Option<u64> {
+    let v = d.get(args ?? return .None, name) ?? return .None
+    if d.kind(v) == .Null { .None } else { .Some(v) }
+}
+
+priv fn read_draw(d: Doc, args: Option<u64>) -> Call {
+    let reversals = if argument(d, args, "reversals") is .Some(v) { is_truthy(d, v) } else { true }
+    let count = argument(d, args, "count") ?? return Call.Draw { count: 1, reversals }
+    if d.kind(count) == .Number {
+        let n = d.number(count)
+        if is_safe_integer(n) && n >= 1.0 && n <= 78.0 { return Call.Draw { count: n.to_u64(), reversals } }
+    }
+    let why = std.bytes.Bytes.new()
+    why.push_str("Invalid card count: ")
+    if push_as_text(mut why, d, count, 0) is .Some(problem) { return wrong(problem) }
+    why.push_str(". Must be a whole number between 1 and $DECK_SIZE.")
+    Call.Wrong(why.into_vec())
+}
+
+/// Whether JavaScript takes a value for true.
+priv fn is_truthy(d: Doc, i: u64) -> bool {
+    match d.kind(i) {
+        .Null | .False => false,
+        .Number => d.number(i) != 0.0,
+        .Text => !d.text_of(i).is_empty(),
+        .True | .Array | .Object => true,
+    }
+}
+
+/// Appends what JavaScript's `String` makes of a value, or gives the message of the error that it throws.
+priv fn push_as_text(mut to: std.bytes.Bytes, d: Doc, i: u64, depth: u64) -> Option<str> {
+    if depth > 3000 { return .Some("Maximum call stack size exceeded") }
+    match d.kind(i) {
+        .Null => to.push_str("null"),
+        .False => to.push_str("false"),
+        .True => to.push_str("true"),
+        .Number => to.push_str(number_text(d.number(i))),
+        .Text => to.push_bytes(d.text_of(i)),
+        .Object => {
+            // A member of that name hides the function that would have made the text.
+            if d.get(i, "toString") is .Some(_) { return .Some("Cannot convert object to primitive value") }
+            to.push_str("[object Object]")
+        },
+        .Array => {
+            let first = true
+            for m in d.members(i) {
+                if !first { to.push_byte(',') }
+                first = false
+                if d.kind(m) == .Null { continue }
+                if push_as_text(mut to, d, m, depth + 1) is .Some(problem) { return .Some(problem) }
+            }
+        },
+    }
+    .None
+}
+
+priv fn read_fetch(d: Doc, args: Option<u64>) -> Call {
+    let uris = argument(d, args, "uris") ?? return wrong("uris parameter is required and must be an array")
+    if d.kind(uris) != .Array { return wrong("uris parameter is required and must be an array") }
+    let n = d.count(uris)
+    if n == 0 { return wrong("uris must contain at least one tarot card URI") }
+    if n > MAX_IMAGES { return wrong("Too many URIs: $n. A maximum of $MAX_IMAGES images can be fetched per call.") }
+    let all: Vec<Wanted> = []
+    for u in d.members(uris) {
+        all.push(match d.kind(u) {
+            .Text => if card_of_uri(d.text_of(u)) is .Some(c) { Wanted.Image(c) } else { Wanted.Wrong(about("Invalid tarot card URI: ", d.text_of(u))) },
+            .Null => Wanted.Wrong(std.bytes.of_str("Cannot read properties of null (reading 'startsWith')")),
+            _ => Wanted.Wrong(std.bytes.of_str("uri.startsWith is not a function")),
+        })
+    }
+    Call.Fetch(move all)
+}
+
+/// Does a call and appends its result.
+pub fn push_result(mut to: std.bytes.Bytes, call: Call) needs { Chance, Artwork } {
+    match call {
+        .Wrong(why) => {
+            to.push_str("{\"content\":[")
+            push_problem(mut to, why)
+            to.push_str("],\"isError\":true}")
+        },
+        .Deck => push_cards(mut to, full_deck()),
+        .Draw { count, reversals } => match (try draw(count, reversals)) {
+            .Ok(cards) => push_cards(mut to, cards),
+            .Err(_) => push_result(mut to, wrong("No random numbers are available")),
+        },
+        .Fetch(wanted) => {
+            to.push_str("{\"content\":[")
+            let failed = false
+            for i in 0..wanted.len() {
+                if i > 0 { to.push_byte(',') }
+                match wanted[i] {
+                    .Wrong(why) => { failed = true; push_problem(mut to, why) },
+                    .Image(card) => match Artwork.png(card.file_name()) {
+                        .Ok(png) => {
+                            to.push_str("{\"type\":\"image\",\"data\":\"")
+                            let from = to.len()
+                            to.resize(from + std.enc.base64_encoded_len(png.len(), .Standard), 0)
+                            let _ = std.enc.base64_encode_into(png, .Standard, mut to.slice_mut(from, to.len()))
+                            to.push_str("\",\"mimeType\":\"image/png\"}")
+                        },
+                        .Err(why) => { failed = true; push_problem(mut to, why) },
+                    },
+                }
+            }
+            to.push_str(if failed { "],\"isError\":true}" } else { "]}" })
+        },
+    }
+}
+
+priv fn push_problem(mut to: std.bytes.Bytes, why: [u8]) {
+    to.push_str("{\"type\":\"text\",\"text\":\"Error: ")
+    push_escaped(mut to, why)
+    to.push_str("\"}")
+}
+
+/// Cards as indented JSON, inside the text of a result.
+priv fn push_cards(mut to: std.bytes.Bytes, cards: Vec<Card>) {
+    let text = "["
+    for i in 0..cards.len() {
+        let c = cards[i]
+        text.push("${if i == 0 { "" } else { "," }}\n  {\n    \"name\": \"${c.name()}\",\n    \"uri\": \"${c.uri()}\",\n    \"reversed\": ${c.reversed}\n  }")
+    }
+    text.push("\n]")
+    to.push_str("{\"content\":[{\"type\":\"text\",\"text\":")
+    push_quoted(mut to, text)
+    to.push_str("}]}")
+}

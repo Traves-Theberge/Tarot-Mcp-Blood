@@ -1,0 +1,21 @@
+/// The question a container asks its server from time to time: `tarot --health`.
+namespace tarot
+
+/// Asks the server that these settings start whether it is well.
+pub fn is_healthy(config: HttpConfig) -> bool needs { std.sys.Net, std.sys.Fs } {
+    let everywhere = config.host == "0.0.0.0" || config.host == "::"
+    let to = find_address(if everywhere { "127.0.0.1" } else { config.host }, config.port) ?? return false
+    let host = if config.allowed.is_empty() { "localhost" } else { config.allowed[0] }
+    let got = (try ask(to, "GET /health HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n")).ok() ?? return false
+    std.bytes.starts_with(got, "HTTP/1.1 200 ")
+}
+
+/// Sends `request` and gives the start of the reply.
+priv fn ask(to: std.sys.SocketAddr, request: str) -> Vec<u8> needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(to, .Some(std.os.Timespec { sec: 2, nsec: 0 }))?
+    defer { std.sys.Net.close_quiet(move fd) }
+    std.sys.Net.send(fd, std.bytes.of_str(request))?
+    let got = std.bytes.Bytes.new()
+    while got.len() < 4096 { if std.sys.Net.recv_upto(fd, mut got, 4096)? == 0 { break } }
+    got.into_vec()
+}

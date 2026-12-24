@@ -1,0 +1,189 @@
+/// Clients that ask for a lot, stop halfway or never listen, and how the server bears them.
+namespace parity
+
+const STRESS_PORT: u16 = 18789
+/// The most memory the server may ever have needed, in MB.
+const MEMORY_LIMIT: u64 = 400
+/// How long a well-behaved client may have to wait at any time, in ms.
+const WAIT_LIMIT: u64 = 500
+
+struct Checks { bad: u64 }
+
+priv fn Checks.note(mut c: Checks, what: str, ok: bool, found: str) needs { std.sys.Stdio } {
+    if !ok { c.bad += 1 }
+    std.sys.Stdio.write_out("${if ok { "ok  " } else { "BAD " }} $what: $found\n") ?? ()
+}
+
+/// Runs every check against one HTTP server and one over stdio, and gives the exit status.
+priv fn run_stress(command: Vec<str>) -> u8
+needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Net } fails { std.sys.IoError } {
+    let s = start(command, ["MCP_TRANSPORT=http", "MCP_HTTP_PORT=$STRESS_PORT"])?
+    s.wait_ready()
+    let pid = s.child.pid()
+    let to = std.sys.SocketAddr.localhost(STRESS_PORT)
+    let c = Checks { bad: 0 }
+    let pictures = posted(call("1", "fetch_images", uri_list(0, 10)))
+    let files = count_files(pid)
+    c.note("at rest", ask_health(to) <= WAIT_LIMIT, "${memory(pid, "VmRSS")} MB, $files open files")
+
+    // Many at once: every reply must be the same.
+    let many: Vec<Vec<u8>> = []
+    for _ in 0..300 { many.push(pictures.clone()) }
+    let texts = talk(to, many, 60)
+    let same: u64 = 0
+    for t in texts { if t == texts[0] && t.contains("SHA-256") { same += 1 } }
+    c.note("300 replies of 10 pictures, 60 at a time", same == 300, "$same are whole and the same")
+
+    // Crowds that hang on: while they do, others are still served.
+    let half = pictures[..pictures.len() / 2]
+    let batch: Vec<str> = []
+    for i in 0..400 { batch.push(call("$i", "fetch_images", uri_list(0, 10))) }
+    let streams = bare("GET", "/mcp", mcp_headers("", []))
+    let crowds: [(str, u64, Vec<u8>)] = [
+        ("silent connections", 800, std.bytes.of_str("")), ("half a head", 800, std.bytes.of_str("POST /mcp HTTP/1.1\r\nHost: ")), ("half a body", 800, half.to_vec()), ("open streams", 800, move streams),
+        ("pictures that nobody reads", 300, pictures.clone()), ("400 times 10 pictures that nobody reads", 100, posted_batch(batch)),
+        ("bodies of 9 MB without an end", 40, large_body(10000000, 9000000)),
+    ]
+    for (name, n, data) in crowds {
+        let wait = with_crowd(to, n, data)
+        c.note("$n × $name", wait <= WAIT_LIMIT, "others wait $wait ms, ${memory(pid, "VmRSS")} MB")
+    }
+
+    let cut_off = talk(to, [large_body(11000000, 11000000)], 1)
+    c.note("a body of 11 MB", cut_off[0].contains("413 Payload Too Large") || cut_off[0].contains("(closed)"), cut(cut_off[0].replace("\n", " "), 60))
+    let (first, later) = overfill(to)
+    c.note("1000 connections", first >= 800 && first < 1000 && later == 1000, "$first served at first, $later once some had left")
+
+    // Everything must be given back.
+    pause(1500)
+    let left = count_files(pid)
+    c.note("afterwards", ask_health(to) <= WAIT_LIMIT && left <= files + 1, "${memory(pid, "VmRSS")} MB, $left open files")
+    let peak = memory(pid, "VmHWM")
+    c.note("the most memory", peak <= MEMORY_LIMIT, "$peak MB")
+    let from = std.sys.Clock.now()
+    let end = Server.finish(move s, SIGTERM)
+    c.note("stopping", end.contains("exit 0") && std.sys.Clock.now() - from < SECOND, end.replace("\n", " ").trim())
+
+    stress_stdio(command, mut c)?
+    std.sys.Stdio.write_out("\nstress: ${c.bad} bad\n")?
+    if c.bad == 0 { 0 } else { 1 }
+}
+
+priv fn stress_stdio(command: Vec<str>, mut c: Checks) needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let s = start(command, [])?
+    s.wait_ready()
+    let pid = s.child.pid()
+    let lines = std.bytes.Bytes.new()
+    for i in 0..60 { lines.push_str("${call("$i", "fetch_images", uri_list(0, 10))}\n") }
+    s.child.write_all(lines.view_of()) ?? ()
+    // Nobody reads for a while.
+    pause(500)
+    let whole: u64 = 0
+    for i in 0..60 { if s.read_line() is .Some(line) { if line.contains("\"id\":$i}") && line.ends_with("}") { whole += 1 } } }
+    c.note("60 replies of 10 pictures over stdio, read late", whole == 60, "$whole are whole and in order, at most ${memory(pid, "VmHWM")} MB")
+    // A line without an end. The server gives up on it, so writing may fail.
+    let piece: Vec<u8> = std.Vec.filled(1048576, ' ')
+    let peak: u64 = 0
+    for _ in 0..40 {
+        if (try s.child.write_all(piece)) is .Err(_) { break }
+        peak = std.num.max(peak, memory(pid, "VmHWM"))
+    }
+    let end = Server.finish(move s, 0)
+    c.note("40 MB on one line over stdio", peak <= MEMORY_LIMIT && end.contains("exit "), "at most $peak MB, ${cut(end.replace("\n", " ").trim(), 80)}")
+}
+
+/// A POST that announces `size` bytes and has `sent` of them.
+priv fn large_body(size: u64, sent: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_str("${head("POST", "/mcp", "1.1", mcp_headers("", []))}Content-Length: $size\r\n\r\n")
+    let from = out.len()
+    out.resize(from + sent, ' ')
+    out.into_vec()
+}
+
+/// A number of MB from what Linux says about a process.
+priv fn memory(pid: u32, what: str) -> u64 needs { std.sys.Fs } {
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read("/proc/$pid/status") ?? [])
+    for line in text.split("\n") {
+        if line.starts_with("$what:") {
+            for word in line.replace("\t", " ").split(" ") { if (try std.text.parse_u64(word)).ok() is .Some(kb) { return kb / 1024 } }
+        }
+    }
+    0
+}
+
+priv fn count_files(pid: u32) -> u64 needs { std.sys.Fs } { (std.sys.Fs.list("/proc/$pid/fd") ?? []).len() }
+
+/// How many ms a new client waits for the health check. A minute if it gets none.
+priv fn ask_health(to: std.sys.SocketAddr) -> u64 needs { std.sys.Net, std.sys.Clock } {
+    let from = std.sys.Clock.now()
+    let held = dial(to)
+    let l = new_line(bare("GET", "/health", [pair("Host", "127.0.0.1:$STRESS_PORT"), ("Connection", "close")]))
+    if held is .Some(fd) { while !l.closed && std.sys.Clock.now() - from < 10 * SECOND { if !l.step(fd) { pause(1) } } }
+    hang_up(move held)
+    if contains(l.back.view_of(), "200 OK") { (std.sys.Clock.now() - from) / 1000000 } else { 60000 }
+}
+
+priv fn new_line(data: [u8]) -> Line needs { std.sys.Clock } {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(with_port(data, STRESS_PORT))
+    Line { out, sent: 0, back: std.bytes.Bytes.new(), closed: false, last: std.sys.Clock.now(), patience: 0 }
+}
+
+/// Opens `n` connections that send `data` and never read, and gives the longest wait of others meanwhile. Then all hang up at once.
+priv fn with_crowd(to: std.sys.SocketAddr, n: u64, data: [u8]) -> u64 needs { std.sys.Net, std.sys.Clock } {
+    let fds = Vec.new_linear<Option<std.os.Fd>>()
+    defer { Vec.drain_with<Option<std.os.Fd>>(move fds) { move held => hang_up(move held) } }
+    let line = new_line(data)
+    let sent: Vec<u64> = []
+    for _ in 0..n {
+        fds.push_linear(dial(to))
+        sent.push(0)
+    }
+    let worst: u64 = 0
+    for _ in 0..12 {
+        for i in 0..n {
+            if fds[i] is .Some(fd) {
+                while sent[i] < line.out.len() {
+                    let more = std.sys.Net.send_from(fd, line.out, sent[i]) ?? 0
+                    if more == 0 { break }
+                    sent[i] += more
+                }
+            }
+        }
+        worst = std.num.max(worst, ask_health(to))
+        pause(20)
+    }
+    worst
+}
+
+/// Opens 1000 connections that each ask for the health check. Says how many were served, and how many in all once 200 of those had left.
+priv fn overfill(to: std.sys.SocketAddr) -> (u64, u64) needs { std.sys.Net, std.sys.Clock } {
+    let fds = Vec.new_linear<Option<std.os.Fd>>()
+    defer { Vec.drain_with<Option<std.os.Fd>>(move fds) { move held => hang_up(move held) } }
+    let lines: Vec<Line> = []
+    for _ in 0..1000 {
+        fds.push_linear(dial(to))
+        lines.push(new_line(bare("GET", "/health", [pair("Host", "127.0.0.1:$STRESS_PORT")])))
+    }
+    let first: u64 = 0
+    let served: u64 = 0
+    for round in 0..2 {
+        for _ in 0..60 {
+            for i in 0..1000 { if lines[i].patience == 0 { if fds[i] is .Some(fd) { let _ = lines[i].step(fd) } } }
+            pause(10)
+        }
+        served = 0
+        for i in 0..1000 {
+            if !lines[i].back.is_empty() {
+                served += 1
+                if served <= 200 {
+                    lines[i].patience = 1
+                    hang_up(std.mem.replace<Option<std.os.Fd>>(mut fds[i], .None))
+                }
+            }
+        }
+        if round == 0 { first = served }
+    }
+    (first, served)
+}

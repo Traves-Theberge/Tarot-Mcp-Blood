@@ -1,0 +1,7 @@
+/// The Tarot MCP server. Its comparison tool is the package in `parity/`.
+Package {
+    name: "tarot"
+    src: "src"
+    entry: "tarot.main"
+    toolchain: "0.0.21"
+}

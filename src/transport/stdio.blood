@@ -1,0 +1,122 @@
+/// The server over standard input and output: one message on each line.
+namespace tarot
+
+/// The longest line, with what came along behind it.
+const MAX_LINE: u64 = 10485760
+/// How much is read at once. What arrives in one read is answered together.
+const READ_SIZE: u64 = 65536
+/// How much input may wait for a client that doesn't take its replies.
+const MAX_WAITING: u64 = 67108864
+/// A pipe that has room for anything has room for this much, so that a write of it doesn't block.
+const WRITE_SIZE: u64 = 4096
+
+const TOKEN_SIGNAL: u64 = 0
+const TOKEN_IN: u64 = 1
+const TOKEN_OUT: u64 = 2
+
+/// The input that arrived and has not been read as messages, each read on its own, and the unfinished line before it.
+struct Inbox { reads: Vec<Vec<u8>>, taken: u64, size: u64, line: std.bytes.Bytes, broken: bool }
+
+/// Serves until the input ends or a signal comes.
+pub fn serve_stdio() needs { Chance, Artwork, std.sys.Stdio, std.sys.Poll, std.sys.Signals, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Process.ignore_sigpipe()
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? () }
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) { std.sys.Poll.register_fd(mut poller, fd, std.sys.Token { raw: TOKEN_SIGNAL }, std.sys.Interest.of(.Readable))? }
+    // A file can't be polled, and never makes a reader or writer wait.
+    let polls_in = (try std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: TOKEN_IN }, std.sys.Interest.of(.Readable))) is .Ok(_)
+    let watches_in = polls_in
+    let polls_out = true
+    let watches_out = false
+
+    std.sys.Stdio.eprintln("Tarot MCP Server is running and listening for MCP requests...")
+
+    let inbox = Inbox { reads: [], taken: 0, size: 0, line: std.bytes.Bytes.new(), broken: false }
+    let jobs: Vec<Job> = []
+    let done: u64 = 0
+    let out = std.bytes.Bytes.new()
+    let sent: u64 = 0
+    let ended = false
+    let events: Vec<std.sys.PollEvent> = []
+    loop {
+        // Do the next piece of work once the replies before it are gone, so that they don't pile up in memory.
+        while sent == out.len() {
+            out.clear()
+            sent = 0
+            if done < jobs.len() {
+                push_reply(mut out, jobs[done])
+                out.push_byte('\n')
+                done += 1
+            } else if inbox.next() is .Some(messages) {
+                jobs = plan(move messages)
+                done = 0
+            } else { break }
+        }
+        let writing = sent < out.len()
+        if !writing && (ended || inbox.broken) { return }
+        let reading = !ended && !inbox.broken && inbox.size < MAX_WAITING
+
+        if writing && polls_out && !watches_out {
+            polls_out = (try std.sys.Poll.register(mut poller, 1, std.sys.Token { raw: TOKEN_OUT }, std.sys.Interest.of(.Writable))) is .Ok(_)
+            watches_out = polls_out
+        } else if !writing && watches_out {
+            std.sys.Poll.deregister(mut poller, 1)?
+            watches_out = false
+        }
+        if polls_in && reading != watches_in {
+            if reading { std.sys.Poll.register(mut poller, 0, std.sys.Token { raw: TOKEN_IN }, std.sys.Interest.of(.Readable))? } else { std.sys.Poll.deregister(mut poller, 0)? }
+            watches_in = reading
+        }
+        let (can_read, can_write) = (reading && !polls_in, writing && !polls_out)
+        let _ = std.sys.Poll.wait(mut poller, mut events, if can_read || can_write { .Some(0) } else { .None })?
+        for e in events {
+            if e.token.raw == TOKEN_SIGNAL { if std.sys.Signals.try_recv(signals)? is .Some(_) { return } }
+            if e.token.raw == TOKEN_IN { can_read = reading }
+            if e.token.raw == TOKEN_OUT { can_write = writing }
+        }
+        if can_write {
+            let end = std.num.min(sent + WRITE_SIZE, out.len())
+            std.sys.Stdio.write_out(out.view_range(sent, end))?
+            sent = end
+        }
+        if can_read {
+            let read = std.bytes.Bytes.new()
+            if std.sys.Stdio.read_in_max(mut read, READ_SIZE)? == 0 { ended = true } else {
+                inbox.size += read.len()
+                inbox.reads.push(read.into_vec())
+            }
+        }
+    }
+}
+
+/// The messages of the next read that finishes any lines, or nothing if there is none.
+priv fn Inbox.next(mut b: Inbox) -> Option<Vec<Message>> {
+    if b.taken == b.reads.len() {
+        b.reads.clear()
+        b.taken = 0
+        return .None
+    }
+    let read = std.mem.replace<Vec<u8>>(mut b.reads[b.taken], [])
+    b.taken += 1
+    b.size -= read.len()
+    if b.broken { return .Some([]) }
+    if b.line.len() + read.len() > MAX_LINE {
+        b.broken = true
+        return .Some([])
+    }
+    let messages: Vec<Message> = []
+    let from: u64 = 0
+    while from < read.len() {
+        let end = std.bytes.find_byte(read, from, read.len(), '\n')
+        b.line.push_bytes(read[from..end])
+        if end == read.len() { break }
+        let size = b.line.len()
+        if size > 0 && b.line.byte(size - 1) == '\r' { size -= 1 }
+        if parse_json(std.text.from_utf8_lossy(b.line.view_range(0, size))) is .Some(d) { messages.push(read_message(d, 0)) }
+        b.line.clear()
+        from = end + 1
+    }
+    .Some(move messages)
+}

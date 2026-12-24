@@ -1,0 +1,194 @@
+/// What the server answers to each HTTP request.
+namespace tarot
+
+/// A reply. `reason` is its status with the reason, and `headers` the lines that come before the date.
+pub enum Reply {
+    /// A whole reply. Without a body it gives no length either.
+    Whole { reason: str, headers: str, body: Vec<u8> },
+    /// Events, one for each job. If `waits`, the stream stays open after them.
+    Events { jobs: Vec<Job>, waits: bool },
+}
+
+/// What to do with a request once its head is there.
+pub enum Route {
+    /// Answer at once, whatever follows on the connection.
+    Now(Reply),
+    /// Answer after the bytes that came with it were read, because it is refused if those are bad.
+    Soon(Reply),
+    /// Read the body first.
+    Body,
+}
+
+priv const EVENT_HEADERS: str = "cache-control: no-cache, no-transform\r\nconnection: keep-alive\r\ncontent-type: text/event-stream\r\nx-accel-buffering: no\r\n"
+
+priv fn json_reply(reason: str, body: str) -> Reply {
+    Reply.Whole { reason: reason.clone(), headers: "Content-Type: application/json\r\nContent-Length: ${body.len()}\r\n", body: std.bytes.of_str(body) }
+}
+
+priv fn empty_reply(reason: str) -> Reply { Reply.Whole { reason: reason.clone(), headers: "", body: [] } }
+
+/// An error in the form of a JSON-RPC message.
+priv fn error_reply(reason: str, code: i64, message: str) -> Reply {
+    let text = std.bytes.Bytes.new()
+    push_quoted(mut text, message)
+    let body = "{\"jsonrpc\":\"2.0\",\"error\":{\"code\":$code,\"message\":${text.into_str_lossy()}},\"id\":null}"
+    let allow = if reason.starts_with("405") { "allow: GET, POST, DELETE\r\n" } else { "" }
+    Reply.Whole { reason: reason.clone(), headers: "${allow}content-type: application/json\r\ncontent-length: ${body.len()}\r\n", body: std.bytes.of_str(body) }
+}
+
+/// Decides about a request by its head.
+pub fn route(ask: Ask, config: HttpConfig) -> Route {
+    if ask.modern && ask.host is .None { return .Now(Reply.Whole { reason: "400 Bad Request", headers: "Connection: close\r\n", body: [] }) }
+    if ask.modern { if ask.expect is .Some(e) { if !wants_continue(e) { return .Now(empty_reply("417 Expectation Failed")) } } }
+    if !config.allowed.is_empty() {
+        let host = std.text.lower(ask.host ?? return .Now(forbidden()))
+        let known = false
+        for h in config.allowed { if h == host { known = true } }
+        if !known { return .Now(forbidden()) }
+    }
+    let path = ask.url[..std.bytes.find_byte(ask.url, 0, ask.url.len(), '?')]
+    let endpoint = std.bytes.Bytes.new()
+    push_quoted(mut endpoint, config.path)
+    let shown = endpoint.into_str_lossy()
+    if std.bytes.eq(path, "/health") { return .Now(json_reply("200 OK", "{\"status\":\"ok\",\"transport\":\"http\",\"endpoint\":$shown}")) }
+    if !std.bytes.eq(path, config.path) { return .Now(json_reply("404 Not Found", "{\"error\":\"Not Found\",\"endpoint\":$shown}")) }
+    if !is_url_host(ask.host ?? "") { return .Soon(empty_reply("400 Bad Request")) }
+    let accept = ask.accept ?? ""
+    match ask.method {
+        "POST" => {
+            if !accept.contains("application/json") || !accept.contains("text/event-stream") {
+                return .Soon(error_reply("406 Not Acceptable", -32000, "Not Acceptable: Client must accept both application/json and text/event-stream"))
+            }
+            if !is_json_type(ask.content_type ?? "") { return .Soon(error_reply("415 Unsupported Media Type", -32000, "Unsupported Media Type: Content-Type must be application/json")) }
+            .Body
+        },
+        "GET" => {
+            if !accept.contains("text/event-stream") { return .Soon(error_reply("406 Not Acceptable", -32000, "Not Acceptable: Client must accept text/event-stream")) }
+            .Soon(version_problem(ask) ?? Reply.Events { jobs: [], waits: true })
+        },
+        "DELETE" => .Soon(version_problem(ask) ?? empty_reply("200 OK")),
+        _ => .Soon(error_reply("405 Method Not Allowed", -32000, "Method not allowed.")),
+    }
+}
+
+priv fn forbidden() -> Reply { json_reply("403 Forbidden", "{\"error\":\"Forbidden\",\"reason\":\"Host header not allowed\"}") }
+
+/// Whether an `Expect` header asks for `100 Continue`.
+pub fn wants_continue(value: str) -> bool {
+    let (low, want) = (std.text.lower(value), "100-continue")
+    let at = low.find(want) ?? return false
+    let bytes = std.bytes.of_str(low)
+    !(at > 0 && is_word_byte(bytes[at - 1])) && !(at + want.len() < bytes.len() && is_word_byte(bytes[at + want.len()]))
+}
+
+priv fn protocol_list() -> str {
+    let all: Vec<str> = []
+    for p in PROTOCOLS { all.push(p.clone()) }
+    std.text.join(all, ", ")
+}
+
+priv fn is_word_byte(c: u8) -> bool { c == '_' || is_digit(c) || (c >= 'a' && c <= 'z') }
+
+priv fn version_problem(ask: Ask) -> Option<Reply> {
+    let v = ask.protocol ?? return .None
+    for known in PROTOCOLS { if v == known { return .None } }
+    .Some(error_reply("400 Bad Request", -32000, "Bad Request: Unsupported protocol version: $v (supported versions: ${protocol_list()})"))
+}
+
+/// Whether a URL with this host would be valid and keep the host as it is.
+priv fn is_url_host(host: str) -> bool {
+    let low = std.text.lower(host)
+    let (name, port) = (low.clone(), "")
+    if low.starts_with("[") {
+        let end = low.find("]") ?? return false
+        let ip = low[1..end].clone()
+        let _ = (try std.sys.Ipv6Addr.parse(ip)).ok() ?? return false
+        name = "x"
+        port = low[end + 1..].clone()
+    } else if (try low.find(":")).ok() is .Some(colon) {
+        name = low[..colon].clone()
+        port = low[colon..].clone()
+    }
+    if name.is_empty() { return false }
+    for c in std.bytes.of_str(name) { if c <= ' ' || c >= 0x7f || std.bytes.find_byte("#/:<>?@[\\]^|%", 0, 13, c) < 13 { return false } }
+    if port.is_empty() { return true }
+    let n = (try std.text.parse_u64(port[1..])).ok() ?? return false
+    port.starts_with(":") && n <= 65535
+}
+
+/// Whether a `Content-Type` means JSON.
+priv fn is_json_type(value: str) -> bool {
+    let end = value.find(";") ?? value.len()
+    let front = value[..end].clone()
+    let essence = std.text.lower(js_trim(front))
+    if essence != "application/json" { return false }
+    // Parameters that make no sense are overlooked, unless a comma shows that there are two headers in one.
+    has_good_parameters(std.bytes.of_str(value), end) || !value[std.num.min(essence.len(), value.len())..].contains(",")
+}
+
+/// Whether everything from the first semicolon on is `; name=value`, where the value may be quoted.
+priv fn has_good_parameters(v: [u8], from: u64) -> bool {
+    let at = from
+    while at < v.len() {
+        if v[at] != ';' { return false }
+        at = skip_spaces(v, at + 1)
+        let name = at
+        while at < v.len() && is_token(v[at]) { at += 1 }
+        if at == name { return false }
+        at = skip_spaces(v, at)
+        if at >= v.len() || v[at] != '=' { return false }
+        at = skip_spaces(v, at + 1)
+        if at < v.len() && v[at] == '"' {
+            at += 1
+            while at < v.len() && v[at] != '"' {
+                if v[at] == '\\' { at += 1 }
+                if at >= v.len() || (v[at] < ' ' && v[at] != 0x0b) { return false }
+                at += 1
+            }
+            if at >= v.len() { return false }
+            at += 1
+        } else {
+            let value = at
+            while at < v.len() && is_token(v[at]) { at += 1 }
+            if at == value { return false }
+        }
+        at = skip_spaces(v, at)
+    }
+    true
+}
+
+/// Answers a POST by its body.
+pub fn answer_post(ask: Ask, body: [u8]) -> Reply {
+    let text = if std.bytes.starts_with(body, "\u{feff}") { body[3..] } else { body }
+    let d = parse_json(std.text.from_utf8_lossy(text)) ?? return error_reply("400 Bad Request", -32700, "Parse error: Invalid JSON")
+    let messages: Vec<Message> = []
+    let values: Vec<u64> = if d.kind(0) == .Array { d.members(0) } else { [0] }
+    let (starts, requests) = (false, false)
+    for v in values {
+        let m = read_message(d, v)
+        if m.is_invalid() { return error_reply("400 Bad Request", -32700, "Parse error: Invalid JSON-RPC message") }
+        starts = starts || m.starts
+        requests = requests || m.is_request()
+        messages.push(move m)
+    }
+    if starts && messages.len() > 1 { return error_reply("400 Bad Request", -32600, "Invalid Request: Only one initialization request is allowed") }
+    if !starts { if version_problem(ask) is .Some(problem) { return problem } }
+    if !requests { return empty_reply("202 Accepted") }
+    // The stream ends once every id has had a reply, even if there are more requests with the same id.
+    let missing: std.Map<str, bool> = std.Map.new()
+    for m in messages { if m.is_request() { missing.insert(m.id.clone(), true) } }
+    let jobs: Vec<Job> = []
+    for j in plan(move messages) {
+        if missing.is_empty() { break }
+        let _ = missing.remove(j.id)
+        jobs.push(j.clone())
+    }
+    Reply.Events { jobs: move jobs, waits: !missing.is_empty() }
+}
+
+test "content types and hosts" {
+    for t in ["application/json", "APPLICATION/JSON ; a=b", "application/json; a=\"b,c\"", "application/json;", "application/json;;"] { assert is_json_type(t) }
+    for t in ["", "text/plain", "application/json, text/plain", "application/json; a=b, c", "application/json x", ";application/json"] { assert !is_json_type(t) }
+    for h in ["localhost", "127.0.0.1:80", "[::1]:8787", "Example.com:65535", "a_b"] { assert is_url_host(h) }
+    for h in ["", "a:", "a:65536", "a:x", "[x", "[::1]x", "a b", "a/b", "u@h", "a%zz", "é"] { assert !is_url_host(h) }
+}

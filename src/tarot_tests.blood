@@ -1,0 +1,136 @@
+/// Tests of more than one part: chance, the artwork, and input that nobody would send on purpose.
+namespace tarot
+
+/// The names of cards that a seed draws one after the other.
+priv fn drawn_names(seed: u64, count: u64, reversals: bool) -> str {
+    let state = std.cell.Cell.new(seed)
+    provide { SeededChance(state) } {
+        let names: Vec<str> = []
+        for c in draw(count, reversals) ?? [] { names.push(c.name()) }
+        std.text.join(names, ", ")
+    }
+}
+
+test "a seed draws what it does in the reference" {
+    assert drawn_names(38474, 5, false) == "Knight of Wands, King of Cups, Five of Pentacles, Temperance, Five of Cups"
+    assert drawn_names(7, 40, true).contains("(reversed)") && !drawn_names(7, 78, false).contains("(reversed)")
+    assert drawn_names(1, 5, false) != drawn_names(2, 5, false)
+}
+
+/// Says whether every card comes first equally often in 39,000 draws, and lies either way equally often.
+priv fn is_fair() -> bool needs { Chance } fails { std.os.Errno } {
+    let first: Vec<u64> = std.Vec.filled(78, 0)
+    let last: Vec<u64> = std.Vec.filled(78, 0)
+    let reversed: u64 = 0
+    for _ in 0..39000 {
+        let cards = draw(3, true)?
+        first[cards[0].index.to_u64()] += 1
+        last[cards[2].index.to_u64()] += 1
+        for c in cards { if c.reversed { reversed += 1 } }
+    }
+    // 500 of each are expected, give or take 22. Six times that never happens by chance.
+    for n in first { if n < 366 || n > 634 { return false } }
+    for n in last { if n < 366 || n > 634 { return false } }
+    reversed > 57400 && reversed < 59600
+}
+
+test "draws are fair" {
+    provide { std.sys.Host } { provide { SystemChance } { assert is_fair()? } }
+    let state = std.cell.Cell.new(12345u64)
+    provide { SeededChance(state) } { assert is_fair()? }
+}
+
+test "every card has its artwork, both ways up" {
+    provide { std.sys.Host } {
+        provide { FolderArtwork("assets/images") } {
+            for c in full_deck() {
+                let upright = Artwork.png(c.file_name()).ok() ?? []
+                let reversed = Artwork.png(Card { index: c.index, reversed: true }.file_name()).ok() ?? []
+                assert upright.len() > 1000 && std.bytes.eq(upright[1..4], "PNG") && reversed.len() > 1000 && std.bytes.eq(reversed[1..4], "PNG")
+                assert upright != reversed
+            }
+            assert Artwork.png("none.png") is .Err(_)
+        }
+    }
+}
+
+/// `text` with a few bytes changed, dropped, doubled or put in.
+priv fn spoiled(text: str) -> Vec<u8> needs { Chance } fails { std.os.Errno, std.NotFound } {
+    let out = std.bytes.of_str(text)
+    for _ in 0..Chance.below(4)? + 1 {
+        if out.is_empty() { break }
+        let at = Chance.below(out.len())?
+        let odd = std.bytes.of_str("{}[]\",:\\/ \r\n\t0123456789-+.eEuUtfnxX;=\0\u{7f}é\u{feff}")
+        let c = if Chance.below(3)? == 0 { Chance.below(256)?.to_u8() } else { odd[Chance.below(odd.len())?] }
+        match Chance.below(5)? {
+            0 => out[at] = c,
+            1 => out.truncate(at),
+            2 => out.insert(at, c)?,
+            3 => { let _ = out.remove(at)? },
+            _ => { let piece = out[at..std.num.min(at + 9, out.len())].to_vec(); for b in piece { out.push(b) } },
+        }
+    }
+    out
+}
+
+const MESSAGES: [str; 8] = [
+    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"sampling":{}},"clientInfo":{"name":"a","version":"1"}}}"#,
+    r#"{"jsonrpc":"2.0","id":"x\u00e9\ud83c\udccf","method":"tools/call","params":{"name":"draw_cards","arguments":{"count":3,"reversals":false}}}"#,
+    r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"draw_cards","arguments":{"count":[1e3,[-0.5,null],{"a":1},"b"]}}}"#,
+    r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"fetch_images","arguments":{"uris":["tarot://card/major/0","tarot://card/minor/cups/ace/reversed",5,null]}}}"#,
+    r#"{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":3,"reason":"x"}}"#,
+    r#"[{"jsonrpc":"2.0","id":4,"method":"tools/list"},{"jsonrpc":"2.0","id":4,"method":"ping","params":{"_meta":{"progressToken":1}}}]"#,
+    r#"{"jsonrpc":"2.0","id":5,"result":{"a":[true,false,null,1.25e-7]}}"#,
+    r#"{"jsonrpc":"2.0","id":6,"error":{"code":-32000,"message":"m","data":{}}}"#,
+]
+
+/// Artwork for tests that don't look at it.
+priv layer NoArtwork: Artwork { fn png(file: str) -> std.Result<Vec<u8>, str> { .Err("no $file") } }
+
+test "spoiled messages get well-formed replies or none" {
+    let state = std.cell.Cell.new(2024u64)
+    provide { SeededChance(state) } {
+        provide { NoArtwork } {
+            for round in 0u64..20000 {
+                let d = parse_json(std.text.from_utf8_lossy(spoiled(MESSAGES[round % 8])?)) ?? continue
+                let messages: Vec<Message> = []
+                if d.kind(0) == .Array { for m in d.members(0) { messages.push(read_message(d, m)) } } else { messages.push(read_message(d, 0)) }
+                for job in plan(move messages) {
+                    let reply = std.bytes.Bytes.new()
+                    push_reply(mut reply, job)
+                    let r = parse_json(reply.into_str_lossy())
+                    assert r is .Some(_)
+                }
+            }
+        }
+    }
+}
+
+test "spoiled URIs are refused or name the card they show" {
+    let state = std.cell.Cell.new(77u64)
+    provide { SeededChance(state) } {
+        for _ in 0..40000 {
+            let card = Card { index: Chance.below(78)?.to_u8(), reversed: Chance.below(2)? == 0 }
+            let text = spoiled(card.uri())?
+            // What is accepted leads to one of the known files, whatever the text.
+            let got = card_of_uri(text) ?? card
+            assert got.index < 78 && card_of_uri(got.uri()) == .Some(got)
+        }
+    }
+}
+
+test "spoiled requests are read the same in one piece and in many" {
+    let state = std.cell.Cell.new(5u64)
+    let requests: [str; 3] = [
+        "GET /health?x HTTP/1.1\r\nHost: localhost:1\r\nAccept: a\r\naccept: b\r\n\r\nPOST /mcp HTTP/1.0\r\nContent-Length: 4\r\nConnection: keep-alive\r\n\r\nabcdGET / HTTP/1.1\r\n\r\n",
+        "POST /mcp HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n4;a=b\r\n{\"a\"\r\n2\r\n:1\r\n00\r\nX: y\r\n\r\nGET / HTTP/1.1\r\n\r\n",
+        "DELETE http://u@h:80/mcp?a HTTP/1.1\r\nMcp-Protocol-Version: 2025-06-18\r\nContent-Type: application/json; charset=\"a\\\"b\"\r\n\r\n",
+    ]
+    provide { SeededChance(state) } {
+        for round in 0u64..12000 {
+            let bytes = spoiled(requests[round % 3])?
+            let whole = steps_of(bytes, bytes.len() + 1)
+            assert steps_of(bytes, 1) == whole && steps_of(bytes, 5) == whole
+        }
+    }
+}

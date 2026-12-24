@@ -1,0 +1,67 @@
+/// Random draws from the deck.
+namespace tarot
+
+/// A source of random choices.
+pub service Chance {
+    /// A whole number from 0 to `n - 1`, each as likely.
+    fn below(n: u64) -> u64 fails { std.os.Errno }
+}
+
+/// The operating system's cryptographic random source.
+pub layer SystemChance: Chance needs { std.sys.Random } {
+    fn below(n: u64) -> u64 fails { std.os.Errno } {
+        // The numbers above the last whole multiple of n would favour the small results, so they are drawn again.
+        let limit = 18446744073709551615 - 18446744073709551615 % n
+        loop {
+            let bytes = std.sys.Random.bytes(8)?
+            let x = std.bytes.load_u64_le(bytes, 0)
+            if x < limit { return x % n }
+        }
+    }
+}
+
+/// Draws `count` different cards. With `reversals`, each lies either way at even odds.
+pub fn draw(count: u64, reversals: bool) -> Vec<Card> needs { Chance } fails { std.os.Errno } {
+    let deck = full_deck()
+    let i = deck.len() - 1
+    while i > 0 {
+        deck.swap(i, Chance.below(i + 1)?)
+        i -= 1
+    }
+    deck.truncate(count)
+    // Which way they lie is decided last, so that the same choices give the same cards with and without reversals.
+    if reversals { for i in 0..deck.len() { deck[i].reversed = Chance.below(2)? == 0 } }
+    deck
+}
+
+/// The generator of the reference's tests, which gives the same choices for the same seed.
+layer SeededChance(state: view std.cell.Cell<u64>): Chance {
+    fn below(n: u64) -> u64 {
+        let next = (state.get() * 1664525 + 1013904223) % 4294967296
+        state.set(next)
+        (next.to_f64() / 4294967296.0 * n.to_f64()).to_u64()
+    }
+}
+
+test "draws" {
+    let state = std.cell.Cell.new(42u64)
+    provide { SeededChance(state) } {
+        for count in [1u64, 5, 77, 78] {
+            for reversals in [true, false] {
+                let cards = draw(count, reversals)?
+                assert cards.len() == count
+                let seen: std.Map<u8, bool> = std.Map.new()
+                for c in cards {
+                    assert !seen.contains(c.index) && (reversals || !c.reversed)
+                    seen.insert(c.index, true)
+                }
+            }
+        }
+        state.set(7)
+        let a = draw(78, true)?
+        state.set(7)
+        let b = draw(78, false)?
+        for i in 0..78 { assert a[i].index == b[i].index }
+        assert a != full_deck()
+    }
+}

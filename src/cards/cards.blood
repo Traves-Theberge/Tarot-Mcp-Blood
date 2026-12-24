@@ -1,0 +1,129 @@
+/// The 78 cards, their names, URIs and image files.
+namespace tarot
+
+/// A card and the way it lies. Cards 0 to 21 are the major arcana; then come 14 cards for each of the four suits.
+@derive(std.Eq, Copy)
+pub struct Card { pub index: u8, pub reversed: bool }
+
+pub const DECK_SIZE: u64 = 78
+priv const MAJORS: u64 = 22
+priv const PER_SUIT: u64 = 14
+
+priv const MAJOR_NAMES: [str; 22] = [
+    "The Fool", "The Magician", "The High Priestess", "The Empress", "The Emperor", "The Hierophant", "The Lovers", "The Chariot", "Strength", "The Hermit", "Wheel of Fortune",
+    "Justice", "The Hanged Man", "Death", "Temperance", "The Devil", "The Tower", "The Star", "The Moon", "The Sun", "Judgement", "The World",
+]
+/// The names of the major arcana in file names.
+priv const MAJOR_SLUGS: [str; 22] = [
+    "fool", "magician", "priestess", "empress", "emperor", "hierophant", "lovers", "chariot", "strength", "hermit", "fortune", "justice", "hanged", "death", "temperance", "devil",
+    "tower", "star", "moon", "sun", "judgement", "world",
+]
+priv const SUIT_NAMES: [str; 4] = ["Wands", "Pentacles", "Swords", "Cups"]
+priv const SUIT_SLUGS: [str; 4] = ["wands", "pentacles", "swords", "cups"]
+priv const VALUE_NAMES: [str; 14] = ["Ace", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Page", "Knight", "Queen", "King"]
+priv const VALUE_SLUGS: [str; 14] = ["ace", "2", "3", "4", "5", "6", "7", "8", "9", "10", "page", "knight", "queen", "king"]
+
+/// The name to show, such as `Ace of Cups (reversed)`.
+pub fn Card.name(c: Card) -> str {
+    let i = c.index.to_u64()
+    let base = if i < MAJORS { MAJOR_NAMES[i].clone() } else { "${VALUE_NAMES[(i - MAJORS) % PER_SUIT]} of ${SUIT_NAMES[(i - MAJORS) / PER_SUIT]}" }
+    if c.reversed { "$base (reversed)" } else { base }
+}
+
+/// Such as `tarot://card/minor/cups/ace/reversed`.
+pub fn Card.uri(c: Card) -> str {
+    let i = c.index.to_u64()
+    let base = if i < MAJORS { "tarot://card/major/$i" } else { "tarot://card/minor/${SUIT_SLUGS[(i - MAJORS) / PER_SUIT]}/${VALUE_SLUGS[(i - MAJORS) % PER_SUIT]}" }
+    if c.reversed { "$base/reversed" } else { base }
+}
+
+/// Such as `minor_arcana_cups_ace_reversed.png`.
+pub fn Card.file_name(c: Card) -> str {
+    let i = c.index.to_u64()
+    let base = if i < MAJORS { "major_arcana_${MAJOR_SLUGS[i]}" } else { "minor_arcana_${SUIT_SLUGS[(i - MAJORS) / PER_SUIT]}_${VALUE_SLUGS[(i - MAJORS) % PER_SUIT]}" }
+    if c.reversed { "${base}_reversed.png" } else { "$base.png" }
+}
+
+/// All cards upright, in order.
+pub fn full_deck() -> Vec<Card> {
+    let all: Vec<Card> = []
+    for i in 0..DECK_SIZE { all.push(Card { index: i.to_u8(), reversed: false }) }
+    all
+}
+
+/// The card that a URI names. Suits and values may be in capitals, and numbers may have zeros in front.
+pub fn card_of_uri(uri: [u8]) -> Option<Card> {
+    let prefix = "tarot://card/"
+    if !std.bytes.starts_with(uri, prefix) { return .None }
+    let rest = uri[prefix.len()..]
+    let reversed = std.bytes.eq(rest, "reversed") || std.bytes.ends_with(rest, "/reversed")
+    if reversed { rest = rest[..rest.len() - std.num.min(rest.len(), 9)] }
+    if std.bytes.starts_with(rest, "major/") {
+        let digits = rest[6..]
+        if digits.is_empty() { return .None }
+        let n: u64 = 0
+        for c in digits {
+            if c < '0' || c > '9' { return .None }
+            n = n * 10 + (c - '0').to_u64()
+            if n >= MAJORS { return .None }
+        }
+        return .Some(Card { index: n.to_u8(), reversed })
+    }
+    if !std.bytes.starts_with(rest, "minor/") { return .None }
+    let slash = std.bytes.find_byte(rest, 6, rest.len(), '/')
+    if slash == rest.len() { return .None }
+    let suit = place_in(SUIT_SLUGS, rest[6..slash]) ?? return .None
+    let value = place_in(VALUE_SLUGS, rest[slash + 1..]) ?? return .None
+    .Some(Card { index: (MAJORS + suit * PER_SUIT + value).to_u8(), reversed })
+}
+
+/// Where `name` is in `slugs`, in any case.
+priv fn place_in(slugs: [str], name: [u8]) -> Option<u64> {
+    if name.len() > 16 { return .None }
+    let low = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < name.len() {
+        if std.bytes.starts_with(name[i..], "\u{212a}") {
+            // The Kelvin sign is the one other letter whose lower case is in these names.
+            low.push_byte('k')
+            i += 3
+        } else {
+            low.push_byte(if name[i] >= 'A' && name[i] <= 'Z' { name[i] + 32 } else { name[i] })
+            i += 1
+        }
+    }
+    for i in 0..slugs.len() { if std.bytes.eq(low.view_of(), slugs[i]) { return .Some(i) } }
+    .None
+}
+
+test "the deck" {
+    let deck = full_deck()
+    assert deck.len() == 78
+    let seen: std.Map<str, bool> = std.Map.new()
+    for c in deck {
+        for reversed in [false, true] {
+            let card = Card { index: c.index, reversed }
+            assert card_of_uri(card.uri()) == .Some(card)
+            for t in [card.name(), card.uri(), card.file_name()] {
+                assert !seen.contains(t)
+                seen.insert(t.clone(), true)
+            }
+        }
+    }
+    assert deck[0].name() == "The Fool" && deck[0].uri() == "tarot://card/major/0" && deck[0].file_name() == "major_arcana_fool.png"
+    assert deck[2].file_name() == "major_arcana_priestess.png" && deck[10].name() == "Wheel of Fortune" && deck[21].name() == "The World"
+    assert deck[22].name() == "Ace of Wands" && deck[36].name() == "Ace of Pentacles" && deck[50].name() == "Ace of Swords" && deck[77].name() == "King of Cups"
+    assert Card { index: 65, reversed: true }.uri() == "tarot://card/minor/cups/2/reversed"
+    assert Card { index: 65, reversed: true }.name() == "Two of Cups (reversed)" && Card { index: 65, reversed: true }.file_name() == "minor_arcana_cups_2_reversed.png"
+}
+
+test "URIs that name no card" {
+    for t in [
+        "", "tarot://card/", "tarot://card/reversed", "tarot://card/major", "tarot://card/major/", "tarot://card/major/22", "tarot://card/major/-1", "tarot://card/major/1.0", "tarot://card/major/0/",
+        "tarot://card/major/0/reversed/reversed", "tarot://card/major/reversed", "tarot://card/major/99999999999999999999999999", "tarot://card/major/../0", "tarot://card/MAJOR/0", "tarot://card/minor/cups",
+        "tarot://card/minor/cups/", "tarot://card/minor//ace", "tarot://card/minor/cups/1", "tarot://card/minor/cups/11", "tarot://card/minor/cups/two", "tarot://card/minor/coins/ace", "tarot://card/minor/cups/ace/x",
+        "TAROT://card/major/0", " tarot://card/major/0", "https://card/major/0", "tarot://card/minor/reversed",
+    ] { assert card_of_uri(t) is .None }
+    assert card_of_uri("tarot://card/major/007") == .Some(Card { index: 7, reversed: false })
+    assert card_of_uri("tarot://card/minor/CUPS/\u{212a}ing/reversed") == .Some(Card { index: 77, reversed: true })
+}

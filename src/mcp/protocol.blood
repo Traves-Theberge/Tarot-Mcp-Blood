@@ -1,0 +1,152 @@
+/// The Model Context Protocol: which reply each message gets, and in which order.
+namespace tarot
+
+const PROTOCOLS: [str; 5] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05", "2024-10-07"]
+
+/// What a message is.
+enum Sort {
+    /// Not a message at all.
+    Invalid,
+    /// A notification or response, which nothing comes back for.
+    Quiet,
+    /// The notification that a request is no longer wanted: its id.
+    Cancel(str),
+    /// A request for a method that doesn't exist.
+    Unknown,
+    /// A request that is refused with this message.
+    Refused(str),
+    Accepted(Task),
+}
+
+/// An accepted request that only needs doing.
+pub enum Task { Empty, Initialize(str), ListTools, ListPrompts, Tool(Call) }
+
+/// A message that has been read. `id` is its id as JSON. `starts` says that it is a well-formed `initialize`.
+pub struct Message { id: str, sort: Sort, starts: bool }
+
+/// A reply still to be written.
+pub struct Job { id: str, sort: Sort }
+
+/// Reads the message that is value `m` of a document.
+pub fn read_message(d: Doc, m: u64) -> Message {
+    let invalid = Message { id: "", sort: .Invalid, starts: false }
+    if d.kind(m) != .Object || !has_text(d, d.get(m, "jsonrpc"), "2.0") { return invalid }
+    let (id, method, params, result, error) = (d.get(m, "id"), d.get(m, "method"), d.get(m, "params"), d.get(m, "result"), d.get(m, "error"))
+    for p in d.members(m) {
+        let known = false
+        for name in ["jsonrpc", "id", "method", "params", "result", "error", "__proto__"] { if std.bytes.eq(d.key_of(p), name) { known = true } }
+        if !known { return invalid }
+    }
+    if id is .Some(i) { if !is_valid_id(d, i) { return invalid } }
+    let quiet = Message { id: "", sort: .Quiet, starts: false }
+    let name = method ?? return if params is .None && is_response(d, id, result, error) { quiet } else { invalid }
+    if d.kind(name) != .Text || result is .Some(_) || error is .Some(_) { return invalid }
+    if params is .Some(p) { if !is_valid_params(d, p) { return invalid } }
+    let starts = has_text(d, method, "initialize") && problems(d, m, "initialize") is .None
+    let i = id ?? {
+        if has_text(d, method, "notifications/cancelled") {
+            if cancelled_id(d, params ?? return quiet) is .Some(c) { return Message { id: "", sort: .Cancel(c), starts: false } }
+        }
+        return Message { id: "", sort: .Quiet, starts }
+    }
+    Message { id: id_text(d, i), sort: read_request(d, m, d.text_of(name), params), starts }
+}
+
+priv fn has_text(d: Doc, v: Option<u64>, want: str) -> bool {
+    let i = v ?? return false
+    d.kind(i) == .Text && std.bytes.eq(d.text_of(i), want)
+}
+
+priv fn is_response(d: Doc, id: Option<u64>, result: Option<u64>, error: Option<u64>) -> bool {
+    if result is .Some(r) { return error is .None && id is .Some(_) && is_valid_params(d, r) }
+    let e = error ?? return false
+    let code = d.get(e, "code") ?? return false
+    d.kind(code) == .Number && is_safe_integer(d.number(code)) && d.kind(d.get(e, "message") ?? return false) == .Text
+}
+
+priv fn id_text(d: Doc, i: u64) -> str {
+    if d.kind(i) == .Number { return number_text(d.number(i)) }
+    let out = std.bytes.Bytes.new()
+    push_quoted(mut out, d.text_of(i))
+    out.into_str_lossy()
+}
+
+/// The id in a well-formed cancellation. The reference overlooks the ids 0 and "".
+priv fn cancelled_id(d: Doc, params: u64) -> Option<str> {
+    if d.get(params, "reason") is .Some(r) { if d.kind(r) != .Text { return .None } }
+    let i = d.get(params, "requestId") ?? return .None
+    if !is_valid_id(d, i) { return .None }
+    let text = id_text(d, i)
+    if text == "0" || text == "\"\"" { .None } else { .Some(text) }
+}
+
+priv fn read_request(d: Doc, m: u64, method: [u8], params: Option<u64>) -> Sort {
+    let name: str = std.bytes.to_str(method) ?? return .Unknown
+    if !(name == "ping" || name == "initialize" || name == "tools/list" || name == "tools/call" || name == "prompts/list") { return .Unknown }
+    if params is .Some(p) { if asks_for_task(d, p) { return .Refused("Server does not support task creation (required for $name)") } }
+    if problems(d, m, name) is .Some(text) { return .Refused(text) }
+    .Accepted(match name {
+        "tools/list" => Task.ListTools,
+        "prompts/list" => Task.ListPrompts,
+        "tools/call" => Task.Tool(read_call(d, params ?? 0)),
+        "initialize" => {
+            let asked = d.get(params ?? 0, "protocolVersion")
+            let version = PROTOCOLS[0].clone()
+            for v in PROTOCOLS { if has_text(d, asked, v) { version = v.clone() } }
+            Task.Initialize(version)
+        },
+        _ => Task.Empty,
+    })
+}
+
+/// The replies to messages that arrived together: first those to unknown methods, then refusals, then results. A cancelled
+/// request gets none, unless its method is unknown.
+pub fn plan(move messages: Vec<Message>) -> Vec<Job> {
+    let newest: std.Map<str, u64> = std.Map.new()
+    for i in 0..messages.len() { if rank(messages[i].sort) > 1 { newest.insert(messages[i].id.clone(), i) } }
+    let dropped: std.Map<u64, bool> = std.Map.new()
+    for m in messages { if m.sort is .Cancel(id) { if (try newest.get(id)).ok() is .Some(i) { dropped.insert(i, true) } } }
+    let sorted: Vec<Vec<Job>> = [[], [], []]
+    let at: u64 = 0
+    for m in move messages {
+        let Message { id, sort, .. } = move m
+        let r = rank(sort)
+        if r > 0 && !dropped.contains(at) { sorted[r - 1].push(Job { id: move id, sort: move sort }) }
+        at += 1
+    }
+    let all: Vec<Job> = []
+    for some in move sorted { for j in move some { all.push(move j) } }
+    all
+}
+
+/// When a message is answered: 1, 2 or 3, or 0 for never.
+priv fn rank(s: Sort) -> u64 { match s { .Unknown => 1, .Refused(_) => 2, .Accepted(_) => 3, .Invalid | .Quiet | .Cancel(_) => 0 } }
+
+pub fn Message.is_invalid(m: Message) -> bool { m.sort is .Invalid }
+
+/// Whether a message is a request, and so gets a reply.
+pub fn Message.is_request(m: Message) -> bool { rank(m.sort) > 0 }
+
+/// Does a job and appends its reply.
+pub fn push_reply(mut to: std.bytes.Bytes, job: Job) needs { Chance, Artwork } {
+    match job.sort {
+        .Unknown => to.push_str("{\"jsonrpc\":\"2.0\",\"id\":${job.id},\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}"),
+        .Refused(why) => {
+            to.push_str("{\"jsonrpc\":\"2.0\",\"id\":${job.id},\"error\":{\"code\":-32603,\"message\":")
+            push_quoted(mut to, why)
+            to.push_str("}}")
+        },
+        .Accepted(task) => {
+            to.push_str("{\"result\":")
+            match task {
+                .Empty => to.push_str("{}"),
+                .ListPrompts => to.push_str("{\"prompts\":[]}"),
+                .ListTools => for part in TOOL_LIST { to.push_str(part) },
+                .Initialize(version) => to.push_str("{\"protocolVersion\":\"$version\",\"capabilities\":{\"tools\":{},\"prompts\":{}},\"serverInfo\":{\"name\":\"Tarot MCP Server\",\"version\":\"1.0.0\"}}"),
+                .Tool(call) => push_result(mut to, call),
+            }
+            to.push_str(",\"jsonrpc\":\"2.0\",\"id\":${job.id}}")
+        },
+        .Invalid | .Quiet | .Cancel(_) => {},
+    }
+}

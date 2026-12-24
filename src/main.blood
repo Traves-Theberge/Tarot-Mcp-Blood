@@ -1,0 +1,40 @@
+/// A Model Context Protocol server that draws tarot cards and shows them.
+namespace tarot
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let folder = artwork_folder()
+        provide { SystemChance } {
+            provide { FolderArtwork(move folder) } {
+                try {
+                    match read_config()? {
+                        .Stdio => serve_stdio()?,
+                        .Http(config) => {
+                            if std.sys.Env.arg(0) == .Some("--health") { return if is_healthy(config) { 0 } else { 1 } }
+                            serve_http(config)?
+                        },
+                    }
+                    0
+                } catch {
+                    ConfigError { message } => { std.sys.Stdio.eprintln("Configuration error: $message"); 1 },
+                    StartError { message } => { std.sys.Stdio.eprintln("Failed to start Tarot MCP Server: Error: $message"); 1 },
+                    std.sys.IoError { kind, .. } => { std.sys.Stdio.eprintln("Tarot MCP Server stopped: $kind"); 1 },
+                }
+            }
+        }
+    }
+}
+
+/// The image folder: `assets/images` beside the program or in a folder above it.
+priv fn artwork_folder() -> str needs { std.sys.Fs, std.sys.Process } {
+    let place: str = std.sys.Process.self_path() ?? "."
+    let first = ""
+    loop {
+        let slash = (std.bytes.rfind_byte(place, '/')) ?? break
+        place = place[..slash].clone()
+        let folder = "$place/assets/images"
+        if std.sys.Fs.exists(folder) ?? false { return folder }
+        if first.is_empty() { first = folder }
+    }
+    if first.is_empty() { "assets/images" } else { first }
+}

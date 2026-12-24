@@ -1,0 +1,2690 @@
+
+=== default
+
+
+exit 0
+stderr: Tarot MCP Server is running and listening for MCP requests...
+
+
+=== stdio with a bad port
+
+
+exit 0
+stderr: Tarot MCP Server is running and listening for MCP requests...
+
+
+=== transport 'stdio'
+
+
+exit 0
+stderr: Tarot MCP Server is running and listening for MCP requests...
+
+
+=== transport ' STDIO '
+
+
+exit 0
+stderr: Tarot MCP Server is running and listening for MCP requests...
+
+
+=== transport ''
+
+
+exit 1
+stderr: Configuration error: Unknown MCP_TRANSPORT: "". Supported transports are "stdio" and "http".
+
+
+=== transport ' '
+
+
+exit 1
+stderr: Configuration error: Unknown MCP_TRANSPORT: "". Supported transports are "stdio" and "http".
+
+
+=== transport 'bogus'
+
+
+exit 1
+stderr: Configuration error: Unknown MCP_TRANSPORT: "bogus". Supported transports are "stdio" and "http".
+
+
+=== transport 'BOGUS X'
+
+
+exit 1
+stderr: Configuration error: Unknown MCP_TRANSPORT: "bogus x". Supported transports are "stdio" and "http".
+
+
+=== transport ' stdio﻿'
+
+
+exit 0
+stderr: Tarot MCP Server is running and listening for MCP requests...
+
+
+=== transport 'ÀÉ'
+
+
+exit 1
+stderr: Configuration error: Unknown MCP_TRANSPORT: "àé". Supported transports are "stdio" and "http".
+
+
+=== transport 'http2'
+
+
+exit 1
+stderr: Configuration error: Unknown MCP_TRANSPORT: "http2". Supported transports are "stdio" and "http".
+
+
+=== transport 'a"b'
+
+
+exit 1
+stderr: Configuration error: Unknown MCP_TRANSPORT: "a"b". Supported transports are "stdio" and "http".
+
+
+=== transport 'HTTPS'
+
+
+exit 1
+stderr: Configuration error: Unknown MCP_TRANSPORT: "https". Supported transports are "stdio" and "http".
+
+
+=== transport '<0x09>x<0x0a>'
+
+
+exit 1
+stderr: Configuration error: Unknown MCP_TRANSPORT: "x". Supported transports are "stdio" and "http".
+
+
+=== transport ' HTTP<0x09>'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== transport 'Http'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== bad port 'abc'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "abc". Must be an integer between 0 and 65535.
+
+
+=== bad port '-1'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "-1". Must be an integer between 0 and 65535.
+
+
+=== bad port '65536'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "65536". Must be an integer between 0 and 65535.
+
+
+=== bad port '1.5'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "1.5". Must be an integer between 0 and 65535.
+
+
+=== bad port '1e9'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "1e9". Must be an integer between 0 and 65535.
+
+
+=== bad port 'Infinity'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "Infinity". Must be an integer between 0 and 65535.
+
+
+=== bad port 'NaN'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "NaN". Must be an integer between 0 and 65535.
+
+
+=== bad port '0x'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "0x". Must be an integer between 0 and 65535.
+
+
+=== bad port '8787x'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "8787x". Must be an integer between 0 and 65535.
+
+
+=== bad port '1 2'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "1 2". Must be an integer between 0 and 65535.
+
+
+=== bad port '--1'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "--1". Must be an integer between 0 and 65535.
+
+
+=== bad port '0b2'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "0b2". Must be an integer between 0 and 65535.
+
+
+=== bad port '1_000'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "1_000". Must be an integer between 0 and 65535.
+
+
+=== bad port '１'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "１". Must be an integer between 0 and 65535.
+
+
+=== bad port '+-1'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "+-1". Must be an integer between 0 and 65535.
+
+
+=== bad port '-Infinity'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "-Infinity". Must be an integer between 0 and 65535.
+
+
+=== bad port '.'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: ".". Must be an integer between 0 and 65535.
+
+
+=== bad port '1e'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "1e". Must be an integer between 0 and 65535.
+
+
+=== bad port ''1''
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "'1'". Must be an integer between 0 and 65535.
+
+
+=== bad port '99999999999999999999'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "99999999999999999999". Must be an integer between 0 and 65535.
+
+
+=== bad port '-0x10'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "-0x10". Must be an integer between 0 and 65535.
+
+
+=== bad port '1e-1'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "1e-1". Must be an integer between 0 and 65535.
+
+
+=== bad port '0x1.8'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "0x1.8". Must be an integer between 0 and 65535.
+
+
+=== bad port '0o8'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "0o8". Must be an integer between 0 and 65535.
+
+
+=== bad port ' abc '
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: " abc ". Must be an integer between 0 and 65535.
+
+
+=== bad port '+0x10'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "+0x10". Must be an integer between 0 and 65535.
+
+
+=== bad port '65535.5'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "65535.5". Must be an integer between 0 and 65535.
+
+
+=== bad port '1e400'
+
+
+exit 1
+stderr: Configuration error: Invalid MCP_HTTP_PORT: "1e400". Must be an integer between 0 and 65535.
+
+
+=== port with spaces
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with plus
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with point zero
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with point
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with leading zero
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with hexadecimal
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with octal
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with binary
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with exponent
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with big exponent
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== port with no-break space
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== path 'mcp'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== path '/'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 49
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 36
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 36
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 36
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 36
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 36
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/"}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/
+
+
+=== path ''
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== path '  '
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 39
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== path ' /x '
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 50
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/x"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/x"}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/x
+
+
+=== path 'a/b/'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 53
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/a/b/"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a/b/"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a/b/"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a/b/"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a/b/"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a/b/"}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/a/b/
+
+
+=== path '/health'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 55
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/health"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 42
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/health"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 42
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/health"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 42
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/health"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 42
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/health"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 42
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/health"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 42
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/health"}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/health
+
+
+=== path '//'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 50
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"//"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"//"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"//"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"//"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"//"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 37
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"//"}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>//
+
+
+=== path '/mcp?x'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 54
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp?x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 41
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp?x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 41
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp?x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 41
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp?x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 41
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp?x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 41
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp?x"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 41
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/mcp?x"}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp?x
+
+
+=== path '/é'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 51
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/é"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 38
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/é"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 38
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/é"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 38
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/é"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 38
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/é"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 38
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/é"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 38
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/é"}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/é
+
+
+=== path '/a"b'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 53
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/a\"b"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a\"b"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a\"b"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a\"b"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a\"b"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a\"b"}
+(closed)
+HTTP/1.1 404 Not Found
+Content-Type: application/json
+Content-Length: 40
+Date: <now>
+Connection: close
+
+{"error":"Not Found","endpoint":"/a\"b"}
+(closed)
+HTTP/1.1 400 Bad Request
+Connection: close
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/a"b
+
+
+=== allowed hosts: empty
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== allowed hosts: commas
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 400 Bad Request
+Date: <now>
+Connection: close
+Transfer-Encoding: chunked
+
+
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== allowed hosts: one
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== allowed hosts: two
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== allowed hosts: no port
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== allowed hosts: exact
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+HTTP/1.1 406 Not Acceptable
+content-type: application/json
+content-length: 116
+Date: <now>
+Connection: close
+
+{"jsonrpc":"2.0","error":{"code":-32000,"message":"Not Acceptable: Client must accept text/event-stream"},"id":null}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+HTTP/1.1 403 Forbidden
+Content-Type: application/json
+Content-Length: 56
+Date: <now>
+Connection: close
+
+{"error":"Forbidden","reason":"Host header not allowed"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== host ''
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== host ' '
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== host ' 127.0.0.1 '
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://127.0.0.1:<PORT>/mcp
+
+
+=== host '0.0.0.0'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://0.0.0.0:<PORT>/mcp
+
+
+=== host 'localhost'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://localhost:<PORT>/mcp
+
+
+=== host '::1'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://::1:<PORT>/mcp
+
+
+=== host '::'
+HTTP/1.1 200 OK
+Content-Type: application/json
+Content-Length: 52
+Date: <now>
+Connection: close
+
+{"status":"ok","transport":"http","endpoint":"/mcp"}
+(closed)
+
+exit 0
+stderr: Tarot MCP Server listening on http://:::<PORT>/mcp
+
+
+=== bad host '256.1.1.1'
+
+
+exit 1
+stderr: Failed to start Tarot MCP Server: Error: getaddrinfo ENOTFOUND 256.1.1.1
+(and more)
+
+=== bad host 'not a host'
+
+
+exit 1
+stderr: Failed to start Tarot MCP Server: Error: getaddrinfo ENOTFOUND not a host
+(and more)
+
+=== bad host '8.8.8.8'
+
+
+exit 1
+stderr: Failed to start Tarot MCP Server: Error: listen EADDRNOTAVAIL: address not available 8.8.8.8:<PORT>
+(and more)

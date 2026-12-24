@@ -1,0 +1,501 @@
+/// The server over HTTP: many connections in one loop, each with its requests answered in order.
+namespace tarot
+
+/// How many connections are open at once. More of them wait to be accepted.
+const MAX_CONNECTIONS: u64 = 900
+/// How many requests of a connection may wait for their replies before it is read further.
+const MAX_TURNS: u64 = 16
+/// How much input and unsent output all connections may hold together before new work waits or is refused.
+const MAX_HELD: u64 = 67108864
+/// How much output may be prepared ahead when requests arrive together.
+const SETTLE_SIZE: u64 = 4194304
+/// How long replies may be prepared before the connections are looked at again.
+const SLICE_TIME: u64 = SECOND / 50
+/// How many replies in a row a connection may get before the others have their turn.
+const MAX_ROUNDS: u64 = 4
+
+const SECOND: u64 = 1000000000
+const IDLE_TIME: u64 = 6 * SECOND
+const HEAD_TIME: u64 = 60 * SECOND
+const BODY_TIME: u64 = 300 * SECOND
+/// How long a client may take nothing of what is sent to it.
+const STALL_TIME: u64 = 30 * SECOND
+/// How often an open stream shows that it is alive.
+const BEAT_TIME: u64 = 15 * SECOND
+/// How long the rest of a body may take once its request has been answered.
+const LEFTOVER_TIME: u64 = SECOND / 2
+/// How long to read on after the last reply, so that closing doesn't cut it off.
+const LINGER_TIME: u64 = SECOND
+
+const TOKEN_LISTENER: u64 = 1
+const TOKEN_FIRST: u64 = 2
+
+/// Why the server can't start.
+pub struct StartError { pub message: str }
+
+/// A reply that waits for its turn, with what its head depends on.
+/// `early` says that the endpoint answered it without its body.
+struct Turn { reply: Reply, keep: bool, modern: bool, headless: bool, early: bool, go_on: bool, weight: u64 }
+
+struct Conn {
+    reader: HttpReader,
+    /// The request whose body is being read.
+    asked: Option<Ask>,
+    turns: Vec<Turn>,
+    /// Whether the first of `turns` has begun, how many of its events are done, and how it goes on.
+    begun: bool,
+    begun_lately: bool,
+    events: u64,
+    chunked: bool,
+    last: bool,
+    /// Whether the head in `out` still lacks its end.
+    head_open: bool,
+    /// Whether the request being read still has to be told to go on.
+    go_on: bool,
+    out: std.bytes.Bytes,
+    sent: u64,
+    /// The client sends no more.
+    ended: bool,
+    /// Nothing follows what is in `out`.
+    closing: bool,
+    gone: bool,
+    served: bool,
+    since: u64,
+    heard: u64,
+    moved: u64,
+    beat: u64,
+    /// When to give up on the rest of a body, or on a closed connection's input. Never, if 0.
+    give_up: u64,
+    lingers: bool,
+    starved: bool,
+    watched: u8,
+}
+
+priv fn Conn.new(now: u64) -> Conn {
+    Conn {
+        reader: HttpReader.new(), asked: .None, turns: [], begun: false, begun_lately: false, events: 0, chunked: false, last: false, head_open: false, go_on: false, out: std.bytes.Bytes.new(), sent: 0, ended: false,
+        closing: false, gone: false, served: false, since: now, heard: now, moved: now, beat: 0, give_up: 0, lingers: false, starved: false, watched: 0,
+    }
+}
+
+/// Listens where `config` says and serves until a signal comes.
+pub fn serve_http(config: HttpConfig) needs { Chance, Artwork, std.sys.Stdio, std.sys.Poll, std.sys.Signals, std.sys.Process, std.sys.Net, std.sys.Clock, std.sys.Fs } fails { StartError, std.sys.IoError } {
+    std.sys.Process.ignore_sigpipe()
+    let address = find_address(config.host, config.port) ?? fail StartError { message: "getaddrinfo ENOTFOUND ${config.host}" }
+    let listener = match (try std.sys.Net.listen(address, std.sys.ListenOptions { backlog: 511 })) {
+        .Ok(fd) => move fd,
+        .Err(e) => fail StartError { message: "listen ${why_not(e.kind)} ${std.sys.SocketAddr.ip(address).text()}:${config.port}" },
+    }
+    defer { std.sys.Net.close_quiet(move listener) }
+    std.sys.Net.set_nonblocking(listener, true)?
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let poller = std.sys.Poll.open()?
+    defer { std.sys.Poll.close(mut poller) ?? () }
+    if std.sys.Signals.poll_fd(signals) is .Some(fd) { std.sys.Poll.register_fd(mut poller, fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))? }
+
+    std.sys.Stdio.eprintln("Tarot MCP Server listening on http://${config.host}:${config.port}${config.path}")
+
+    let fds = Vec.new_linear<Option<std.os.Fd>>()
+    defer { Vec.drain_with<Option<std.os.Fd>>(move fds) { move held => hang_up(move held) } }
+    let conns: Vec<Conn> = []
+    let open: u64 = 0
+    let listens = false
+    // After a failure to accept, for want of file descriptors say, wait a moment.
+    let accept_from: u64 = 0
+    let held: u64 = 0
+    let first: u64 = 0
+    let events: Vec<std.sys.PollEvent> = []
+    let wake: Option<u64> = .Some(0)
+    let input = std.bytes.Bytes.new()
+    loop {
+        let _ = std.sys.Poll.wait(mut poller, mut events, wake)?
+        let now = std.sys.Clock.now()
+        let knocks = false
+        for e in events {
+            if e.token.raw == 0 { if std.sys.Signals.try_recv(signals)? is .Some(_) { return } }
+            if e.token.raw == TOKEN_LISTENER { knocks = true }
+            if e.token.raw < TOKEN_FIRST { continue }
+            let i = e.token.raw - TOKEN_FIRST
+            if fds[i] is .Some(fd) {
+                if conns[i].wants_input() {
+                    if e.readable || e.hangup || e.error { conns[i].receive(fd, mut input, now, held > MAX_HELD, config) }
+                } else if e.hangup || e.error { conns[i].gone = true }
+            }
+        }
+        if knocks {
+            while open < MAX_CONNECTIONS {
+                match (try std.sys.Net.accept_nonblocking(listener)) {
+                    .Ok(fd) => {
+                        let place: u64 = 0
+                        while place < conns.len() && fds[place] is .Some(_) { place += 1 }
+                        if place == conns.len() {
+                            conns.push(Conn.new(now))
+                            fds.push_linear(.Some(move fd))
+                        } else {
+                            conns[place] = Conn.new(now)
+                            hang_up(std.mem.replace<Option<std.os.Fd>>(mut fds[place], .Some(move fd)))
+                        }
+                        open += 1
+                    },
+                    .Err(e) => {
+                        if e.kind != .WouldBlock { accept_from = now + SECOND }
+                        break
+                    },
+                }
+            }
+        }
+        // Every connection gets what is due to it: replies, writing, deadlines.
+        let next = if accept_from > now { accept_from } else { std.u64.MAX }
+        held = 0
+        for c in conns { held += c.held() }
+        let tired = false
+        let start = first
+        for k in 0..conns.len() {
+            let i = (start + k) % conns.len()
+            if fds[i] is .Some(fd) {
+                if !tired && std.sys.Clock.now() - now > SLICE_TIME {
+                    // Whoever comes too late now is the first next time.
+                    tired = true
+                    first = i
+                }
+                let before = conns[i].held()
+                if conns[i].advance(fd, now, tired || held > MAX_HELD, config) { next = now }
+                held = held + conns[i].held() - before
+                if conns[i].gone { continue }
+                let want = conns[i].wishes()
+                if want != conns[i].watched {
+                    watch(mut poller, fd.borrow(), TOKEN_FIRST + i, conns[i].watched, want)?
+                    conns[i].watched = want
+                }
+                next = std.num.min(next, conns[i].deadline())
+            }
+        }
+        for i in 0..conns.len() {
+            if conns[i].gone && fds[i] is .Some(fd) {
+                if conns[i].watched != 0 { std.sys.Poll.deregister_fd(mut poller, fd.borrow())? }
+                conns[i] = Conn.new(now)
+                open -= 1
+                hang_up(std.mem.replace<Option<std.os.Fd>>(mut fds[i], .None))
+            }
+        }
+        if tired { next = now }
+        let wants = open < MAX_CONNECTIONS && accept_from <= now
+        if wants != listens {
+            watch(mut poller, listener.borrow(), TOKEN_LISTENER, if listens { 1 } else { 0 }, if wants { 1 } else { 0 })?
+            listens = wants
+        }
+        wake = if next == std.u64.MAX { .None } else { .Some(if next > now { next - now } else { 0 }) }
+    }
+}
+
+priv fn hang_up(move held: Option<std.os.Fd>) needs { std.sys.Net } { if move held is .Some(fd) { std.sys.Net.close_quiet(move fd) } }
+
+/// Changes what a descriptor is watched for: 1 is reading, 2 is writing.
+priv fn watch(mut poller: std.sys.Poller, fd: std.os.BorrowedFd, token: u64, was: u8, want: u8) needs { std.sys.Poll } fails { std.sys.IoError } {
+    if want == 0 { return std.sys.Poll.deregister_fd(mut poller, fd)? }
+    let interest = if want == 1 { std.sys.Interest.of(.Readable) } else if want == 2 { std.sys.Interest.of(.Writable) } else { std.sys.Interest.of(.Readable).with(.Writable) }
+    if was == 0 { std.sys.Poll.register_fd(mut poller, fd, std.sys.Token { raw: token }, interest)? } else { std.sys.Poll.modify_fd(mut poller, fd, std.sys.Token { raw: token }, interest)? }
+}
+
+/// The address of a host: an IP address, or a name that this computer's own list has.
+fn find_address(host: str, port: u16) -> Option<std.sys.SocketAddr> needs { std.sys.Fs } {
+    if !host.starts_with("[") { if (try std.sys.SocketAddr.parse_ip(host, port)) is .Ok(a) { return .Some(a) } }
+    let name = std.text.lower(host)
+    let list = std.text.from_utf8_lossy(std.sys.Fs.read("/etc/hosts") ?? [])
+    for line in list.split("\n") {
+        let words: Vec<str> = []
+        let end = line.find("#") ?? line.len()
+        let front = line[..end].clone()
+        let text = front.replace("\t", " ").replace("\r", "")
+        for w in text.split(" ") { if !w.is_empty() { words.push(std.text.lower(w)) } }
+        for i in 1..std.num.max(words.len(), 1) { if words[i] == name { if (try std.sys.SocketAddr.parse_ip(words[0], port)) is .Ok(a) { return .Some(a) } } }
+    }
+    if name == "localhost" { .Some(std.sys.SocketAddr.localhost(port)) } else { .None }
+}
+
+priv fn why_not(kind: std.sys.IoKind) -> str {
+    match kind {
+        .Denied => "EACCES: permission denied",
+        .Other { code } => if code == std.os.EADDRINUSE { "EADDRINUSE: address already in use" } else if code == std.os.EADDRNOTAVAIL { "EADDRNOTAVAIL: address not available" } else { "error $code:" },
+        _ => "EINVAL: invalid argument",
+    }
+}
+
+/// How many bytes this connection keeps in memory.
+priv fn Conn.held(c: Conn) -> u64 {
+    let all = c.reader.held() + c.out.len()
+    for t in c.turns { all += t.weight }
+    all
+}
+
+priv fn Conn.wants_input(c: Conn) -> bool { !c.ended && (c.lingers || (!c.closing && c.turns.len() < MAX_TURNS)) }
+
+/// What to watch the connection for.
+priv fn Conn.wishes(c: Conn) -> u8 { (if c.wants_input() { 1u8 } else { 0 }) + (if c.sent < c.out.len() { 2u8 } else { 0 }) }
+
+/// Reads what has come and the requests in it.
+priv fn Conn.receive(mut c: Conn, fd: std.os.Fd, mut input: std.bytes.Bytes, now: u64, full: bool, config: HttpConfig) needs { Chance, Artwork, std.sys.Net, std.sys.Clock } {
+    input.clear()
+    match (try std.sys.Net.recv_upto(fd, mut input, READ_SIZE)) {
+        .Ok(n) => {
+            c.heard = now
+            if n == 0 { c.ended = true }
+            if c.lingers { c.gone = c.ended; return }
+            c.reader.feed(input.view_of())
+            if full && c.asked is .Some(_) { c.refuse("503 Service Unavailable") } else { c.read_requests(now, config) }
+        },
+        .Err(e) => if e.kind != .WouldBlock { c.gone = true },
+    }
+}
+
+/// Takes in the requests that have come. Most replies wait until this is done, because what follows may spoil them.
+priv fn Conn.read_requests(mut c: Conn, now: u64, config: HttpConfig) needs { Chance, Artwork, std.sys.Clock } {
+    c.begun_lately = false
+    while !c.closing && c.turns.len() < MAX_TURNS {
+        let step = c.reader.next()
+        if c.reader.took_body { c.settle(now) }
+        if c.closing { return }
+        match step {
+            .More => {
+                if c.ended && !c.reader.is_idle() { c.refuse("400 Bad Request") }
+                return
+            },
+            .Bad(status) => c.refuse(match status { 408 => "408 Request Timeout", 413 => "413 Payload Too Large", 431 => "431 Request Header Fields Too Large", _ => "400 Bad Request" }),
+            .Head(ask) => {
+                if ask.method == "CONNECT" {
+                    c.turns.clear()
+                    c.closing = true
+                    return
+                }
+                c.since = now
+                if ask.modern && ask.host is .Some(_) { if ask.expect is .Some(e) { c.go_on = wants_continue(e) } }
+                match route(ask, config) {
+                    .Now(reply) => {
+                        c.add(ask, move reply, false, 0)
+                        // The reference takes a moment to finish with the reply before.
+                        if c.turns.len() == 1 && !c.begun_lately { c.begin(now) }
+                    },
+                    .Soon(reply) => c.add(ask, move reply, ask.method != "GET" && ask.method != "HEAD", 0),
+                    .Body => {
+                        c.reader.keep_body = true
+                        if c.turns.is_empty() { c.say_go_on() }
+                        c.asked = .Some(move ask)
+                    },
+                }
+            },
+            .End(body) => {
+                c.give_up = 0
+                if std.mem.replace<Option<Ask>>(mut c.asked, .None) is .Some(ask) { c.add(ask, answer_post(ask, body), false, body.len()) }
+            },
+        }
+    }
+}
+
+priv fn Conn.add(mut c: Conn, ask: Ask, move reply: Reply, early: bool, weight: u64) {
+    if c.turns.is_empty() { c.say_go_on() }
+    c.turns.push(Turn { reply: move reply, keep: ask.keep, modern: ask.modern, headless: ask.method == "HEAD", early, go_on: c.go_on, weight })
+    c.go_on = false
+}
+
+/// Gives the replies that are waiting. The reference has them ready when the next piece of a body arrives.
+priv fn Conn.settle(mut c: Conn, now: u64) needs { Chance, Artwork, std.sys.Clock } {
+    c.reader.took_body = false
+    while !c.closing && !c.turns.is_empty() && c.out.len() < SETTLE_SIZE {
+        let before = c.out.len()
+        c.produce(now, false)
+        if c.out.len() == before { break }
+    }
+    if !c.begun { c.begun_lately = false }
+}
+
+/// Tells the client to send the body that it has announced.
+priv fn Conn.say_go_on(mut c: Conn) {
+    if c.go_on { c.out.push_str("HTTP/1.1 100 Continue\r\n\r\n") }
+    c.go_on = false
+}
+
+/// Ends the connection because of what the client sent. Says why, unless that would land in the middle of a reply.
+priv fn Conn.refuse(mut c: Conn, reason: str) {
+    if !c.begun && !c.begun_lately { c.out.push_str("HTTP/1.1 $reason\r\nConnection: close\r\n\r\n") }
+    c.turns.clear()
+    c.asked = .None
+    c.closing = true
+}
+
+/// Starts the first reply in the queue: its head, and all of it if it isn't a stream.
+priv fn Conn.begin(mut c: Conn, now: u64) needs { std.sys.Clock } {
+    let t = c.turns[0]
+    if t.go_on { c.out.push_str("HTTP/1.1 100 Continue\r\n\r\n") }
+    c.begun = true
+    c.begun_lately = true
+    c.events = 0
+    c.chunked = false
+    c.last = false
+    match t.reply {
+        .Events { .. } => {
+            c.beat = now + BEAT_TIME
+            c.chunked = t.modern
+            c.last = !t.modern
+            c.out.push_str("HTTP/1.1 200 OK\r\n$EVENT_HEADERS")
+            c.head_open = true
+        },
+        .Whole { reason, headers, body } => {
+            c.out.push_str("HTTP/1.1 $reason\r\n$headers${date_header()}")
+            let sized = !body.is_empty()
+            if headers.starts_with("Connection: close") { c.last = true } else if t.keep && (sized || t.modern) { c.out.push_str("Connection: keep-alive\r\nKeep-Alive: timeout=5\r\n") } else {
+                c.last = true
+                c.out.push_str("Connection: close\r\n")
+            }
+            let chunked = !sized && !t.headless && t.modern
+            if !sized && !t.headless && !t.modern { c.last = true }
+            c.out.push_str(if chunked { "Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n" } else { "\r\n" })
+            if !t.headless { c.out.push_bytes(body) }
+            c.finish(now)
+        },
+    }
+}
+
+/// Goes on to the next reply.
+priv fn Conn.finish(mut c: Conn, now: u64) {
+    let early = c.turns[0].early
+    let _ = (try c.turns.remove(0)).ok()
+    c.begun = false
+    c.served = true
+    c.since = now
+    c.heard = now
+    if c.last { c.closing = true } else if early && c.turns.is_empty() && c.asked is .None && c.reader.in_body() { c.give_up = now + LEFTOVER_TIME }
+}
+
+/// Puts the next piece of the replies into the empty `out`, if there is one.
+priv fn Conn.produce(mut c: Conn, now: u64, wait: bool) needs { Chance, Artwork, std.sys.Clock } {
+    c.starved = false
+    if c.turns.is_empty() {
+        c.say_go_on()
+        if c.ended && c.reader.is_idle() { c.closing = true }
+        return
+    }
+    if !c.begun {
+        c.begin(now)
+        if !c.begun { return }
+    }
+    let piece = std.bytes.Bytes.new()
+    let (alone, over, waits) = (false, false, false)
+    match c.turns[0].reply {
+        .Events { jobs, waits: open } => {
+            waits = open
+            if c.events < jobs.len() {
+                // Pictures take time and room, so they wait while others need those.
+                if wait { c.starved = true; return }
+                piece.push_str("event: message\ndata: ")
+                push_reply(mut piece, jobs[c.events])
+                piece.push_str("\n\n")
+                alone = jobs.len() == 1 && !open
+                c.events += 1
+            } else if c.events == 0 {
+                // A stream without events has only a head so far.
+                c.events = 1
+            } else if open && !c.ended && now >= c.beat {
+                c.beat = now + BEAT_TIME
+                piece.push_str(": keepalive\n\n")
+            }
+            over = c.events >= jobs.len() && (!open || c.ended)
+        },
+        .Whole { .. } => {},
+    }
+    if c.head_open {
+        c.head_open = false
+        if alone {
+            c.out.push_str("content-length: ${piece.len()}\r\n")
+            c.chunked = false
+            c.last = false
+        }
+        c.out.push_str(date_header())
+        c.out.push_str(if c.chunked { "Transfer-Encoding: chunked\r\n\r\n" } else { "\r\n" })
+    }
+    if !piece.is_empty() {
+        if c.chunked {
+            c.out.push_hex(piece.len(), 0, .Lower)
+            c.out.push_str("\r\n")
+        }
+        c.out.push_bytes(piece.view_of())
+        if c.chunked { c.out.push_str("\r\n") }
+    }
+    if over {
+        if waits { c.last = true } else if c.chunked { c.out.push_str("0\r\n\r\n") }
+        c.finish(now)
+    }
+}
+
+
+/// Produces and writes what can be done now. Says whether there is more to do at once.
+priv fn Conn.advance(mut c: Conn, fd: std.os.Fd, now: u64, wait: bool, config: HttpConfig) -> bool needs { Chance, Artwork, std.sys.Net, std.sys.Clock } {
+    if c.gone { return false }
+    if now >= c.deadline() { c.expire() }
+    for _ in 0..MAX_ROUNDS {
+        if !c.flush(fd, now) { return false }
+        if c.closing {
+            if c.ended { c.gone = true } else if !c.lingers {
+                std.sys.Net.shutdown_write(fd) ?? ()
+                c.lingers = true
+                c.give_up = now + LINGER_TIME
+            }
+            return false
+        }
+        let full = c.turns.len() == MAX_TURNS
+        c.produce(now, wait)
+        // Requests may have waited for a free place.
+        if full && c.turns.len() < MAX_TURNS { c.read_requests(now, config) }
+        if c.out.is_empty() && !c.closing { return false }
+    }
+    true
+}
+
+/// Writes what the connection takes. Says whether everything is written.
+priv fn Conn.flush(mut c: Conn, fd: std.os.Fd, now: u64) -> bool needs { std.sys.Net } {
+    while c.sent < c.out.len() {
+        match (try std.sys.Net.send_from(fd, c.out, c.sent)) {
+            .Ok(n) => { c.sent += n; c.moved = now },
+            .Err(e) => {
+                if e.kind != .WouldBlock { c.gone = true }
+                return false
+            },
+        }
+    }
+    if c.sent > READ_SIZE { c.out = std.bytes.Bytes.new() } else { c.out.clear() }
+    c.sent = 0
+    c.moved = now
+    true
+}
+
+/// When something is to happen to the connection even if the client does nothing.
+priv fn Conn.deadline(c: Conn) -> u64 {
+    if c.give_up > 0 { return c.give_up }
+    if c.sent < c.out.len() { return c.moved + STALL_TIME }
+    if c.starved { return c.moved + SECOND / 10 }
+    if !c.turns.is_empty() { return c.beat }
+    if c.asked is .Some(_) { return c.since + BODY_TIME }
+    if c.served { c.heard + IDLE_TIME } else { c.since + HEAD_TIME }
+}
+
+/// Does what is due at the deadline.
+priv fn Conn.expire(mut c: Conn) {
+    if c.give_up > 0 || c.sent < c.out.len() { c.gone = true } else if c.starved { c.starved = false } else if c.turns.is_empty() {
+        if c.served && c.asked is .None { c.gone = true } else { c.refuse("408 Request Timeout") }
+    }
+}
+
+priv fn date_header() -> str needs { std.sys.Clock } { "Date: ${date_text(std.sys.Clock.wall().ns / 1000000000)}\r\n" }
+
+/// The HTTP form of a time in seconds since 1970.
+priv fn date_text(seconds: i64) -> str {
+    let days: [str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    let months: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let (day, rest) = (seconds / 86400, seconds % 86400)
+    let d = std.time.civil_from_days(day)
+    "${days[(day % 7).to_u64()]}, ${two(d.day.to_i64())} ${months[d.month.to_u64() - 1]} ${d.year} ${two(rest / 3600)}:${two(rest / 60 % 60)}:${two(rest % 60)} GMT"
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+test "dates" { assert date_text(784111777) == "Sun, 06 Nov 1994 08:49:37 GMT" }
