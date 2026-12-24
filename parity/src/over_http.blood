@@ -191,8 +191,14 @@ priv fn describe(got: [u8], to_head: bool, drew: bool, closed: bool) -> str need
             if length is .Some(n) { if stop - at < n { said.push("(the body is short)\n") } }
             at = stop
         }
+        // How much longer the body is for a tool that the reference lacks.
+        let added: u64 = 0
         let text = std.bytes.Bytes.new()
-        for line in show_bytes(body.view_of()).split("\n") { text.push_str("${tidy(line, drew)}\n") }
+        for line in show_bytes(body.view_of()).split("\n") {
+            added += line.len() - without_added_tool(line).len()
+            text.push_str("${tidy(line, drew)}\n")
+        }
+        if added > 0 && length == .Some(body.len()) { said = said.replace("ength: ${body.len()}\n", "ength: ${body.len() - added}\n") }
         let shown = text.to_str() ?? "(not text)"
         // The length of a draw depends on its cards, but it has to be the length of what came.
         if drew && shown.contains(" valid cards") && length == .Some(body.len()) { said = said.replace("ength: ${body.len()}\n", "ength: <right>\n") }

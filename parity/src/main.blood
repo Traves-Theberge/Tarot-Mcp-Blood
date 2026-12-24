@@ -17,6 +17,7 @@
 /// - A failure to start that isn't a configuration error: only its first line, because a stack trace follows.
 /// - Warnings that Node itself prints to stderr.
 /// - The `Content-Length` of a draw, except that it must be the length of the body.
+/// - The tool `draw_spread`, which the reference lacks: it is left out of the tool list, and out of that list's `Content-Length`.
 /// - Where one HTTP chunk or network packet ends and the next begins. Whether a reply is chunked is compared.
 /// Lines over 4 KB are recorded as their start, length and SHA-256.
 namespace parity
@@ -112,9 +113,17 @@ priv fn compare(part: str, want: Vec<Record>, got: Vec<Record>) -> u8 needs { st
 
 priv fn cut(text: str, most: u64) -> str { if text.len() <= most { text.clone() } else { "${text[..text.floor_char_boundary(most)].clone()}..." } }
 
+/// A line without the tool that only our server has, which is the last one in its list.
+pub fn without_added_tool(line: str) -> str {
+    let from = line.find(",{\"name\":\"draw_spread\",\"description\":") ?? return line.clone()
+    let to = line.find_from("]},\"jsonrpc\"", from) ?? return line.clone()
+    if !line[..from].contains("{\"result\":{\"tools\":[") { return line.clone() }
+    "${line[..from].clone()}${line[to..].clone()}"
+}
+
 /// One line of output, made comparable. `drew` says that the case draws cards.
 pub fn tidy(line: str, drew: bool) -> str {
-    let text = line.clone()
+    let text = without_added_tool(line)
     if drew {
         let key = "\"text\":\""
         let from = (line.find(key) ?? line.len()) + key.len()

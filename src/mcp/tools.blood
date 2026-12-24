@@ -1,4 +1,4 @@
-/// The three tools: what they are called with, and what they answer.
+/// The four tools: what they are called with, and what they answer.
 namespace tarot
 
 /// Where the card images come from.
@@ -21,7 +21,7 @@ pub layer FolderArtwork(move folder: str): Artwork needs { std.sys.Fs } {
 const MAX_IMAGES: u64 = 10
 
 /// The result of `tools/list`.
-const TOOL_LIST: [str; 15] = [
+const TOOL_LIST: [str; 22] = [
     r#"{"tools":["#,
     r#"{"name":"draw_cards","description":"Draw one or more random tarot cards from a shuffled 78-card deck. "#,
     r#"Each card comes back as a display name, a tarot:// URI, and whether it fell "#,
@@ -36,14 +36,21 @@ const TOOL_LIST: [str; 15] = [
     r#"Takes tarot:// URIs exactly as returned by draw_cards or get_full_deck (maximum 10 per call). Call this after drawing, only when the artwork is actually going to be shown.","#,
     r#""inputSchema":{"type":"object","properties":{"#,
     r#""uris":{"type":"array","description":"Array of tarot card URIs to fetch images for","minItems":1,"maxItems":10,"#,
-    r#""items":{"type":"string","pattern":"^tarot://card/(major/(1[0-9]|2[01]|[0-9])|minor/(wands|pentacles|swords|cups)/(ace|2|3|4|5|6|7|8|9|10|page|knight|queen|king))(/reversed)?$"}}},"required":["uris"]}}]}"#,
+    r#""items":{"type":"string","pattern":"^tarot://card/(major/(1[0-9]|2[01]|[0-9])|minor/(wands|pentacles|swords|cups)/(ace|2|3|4|5|6|7|8|9|10|page|knight|queen|king))(/reversed)?$"}}},"required":["uris"]}},"#,
+    r#"{"name":"draw_spread","description":"Deal a named tarot spread from a freshly shuffled deck and return every card with its artwork in the same reply. "#,
+    r#"The first block lists the cards as JSON, each with the position it fills; then each card's position and name come right before its picture. "#,
+    r#"Use this for a reading with a set layout; use draw_cards for any other number of cards.","#,
+    r#""inputSchema":{"type":"object","properties":{"#,
+    r#""spread":{"type":"string","description":"Which spread to deal: single_card (1 card), past_present_future (3), situation_action_outcome (3), mind_body_spirit (3), relationship (5), horseshoe (7) or celtic_cross (10).","enum":["single_card","past_present_future","situation_action_outcome","mind_body_spirit","relationship","horseshoe","celtic_cross"]},"#,
+    r#""reversals":{"type":"boolean","description":"Whether a card can fall reversed, at even odds. True by default.","default":true},"#,
+    r#""images":{"type":"boolean","description":"Whether to include the artwork. Set false for names only, which makes a much smaller reply.","default":true}},"required":["spread"]}}]}"#,
 ]
 
 /// One of the images asked for: a card, or what is wrong with the request for it.
 pub enum Wanted { Image(Card), Wrong(Vec<u8>) }
 
 /// A tool call that has been read and only needs doing.
-pub enum Call { Draw { count: u64, reversals: bool }, Deck, Fetch(Vec<Wanted>), Wrong(Vec<u8>) }
+pub enum Call { Draw { count: u64, reversals: bool }, Deck, Fetch(Vec<Wanted>), Spread { index: u64, reversals: bool, images: bool }, Wrong(Vec<u8>) }
 
 priv fn wrong(why: str) -> Call { Call.Wrong(std.bytes.of_str(why)) }
 
@@ -62,6 +69,7 @@ pub fn read_call(d: Doc, params: u64) -> Call {
     if std.bytes.eq(name, "draw_cards") { return read_draw(d, args) }
     if std.bytes.eq(name, "get_full_deck") { return .Deck }
     if std.bytes.eq(name, "fetch_images") { return read_fetch(d, args) }
+    if std.bytes.eq(name, "draw_spread") { return read_spread(d, args) }
     Call.Wrong(about("Unknown tool: ", name))
 }
 
@@ -71,8 +79,11 @@ priv fn argument(d: Doc, args: Option<u64>, name: str) -> Option<u64> {
     if d.kind(v) == .Null { .None } else { .Some(v) }
 }
 
+/// Whether an option that is on by default stays on.
+priv fn is_wanted(d: Doc, args: Option<u64>, name: str) -> bool { if argument(d, args, name) is .Some(v) { is_truthy(d, v) } else { true } }
+
 priv fn read_draw(d: Doc, args: Option<u64>) -> Call {
-    let reversals = if argument(d, args, "reversals") is .Some(v) { is_truthy(d, v) } else { true }
+    let reversals = is_wanted(d, args, "reversals")
     let count = argument(d, args, "count") ?? return Call.Draw { count: 1, reversals }
     if d.kind(count) == .Number {
         let n = d.number(count)
@@ -122,6 +133,19 @@ priv fn push_as_text(mut to: std.bytes.Bytes, d: Doc, i: u64, depth: u64) -> Opt
     .None
 }
 
+priv fn read_spread(d: Doc, args: Option<u64>) -> Call {
+    let spread = argument(d, args, "spread") ?? return wrong("spread parameter is required. Choose one of: ${spread_names()}.")
+    if d.kind(spread) != .Text { return wrong("spread must be a string. Choose one of: ${spread_names()}.") }
+    let index = find_spread(d.text_of(spread)) ?? {
+        let why = std.bytes.Bytes.new()
+        why.push_str("Unknown spread: ")
+        why.push_bytes(d.text_of(spread))
+        why.push_str(". Choose one of: ${spread_names()}.")
+        return Call.Wrong(why.into_vec())
+    }
+    Call.Spread { index, reversals: is_wanted(d, args, "reversals"), images: is_wanted(d, args, "images") }
+}
+
 priv fn read_fetch(d: Doc, args: Option<u64>) -> Call {
     let uris = argument(d, args, "uris") ?? return wrong("uris parameter is required and must be an array")
     if d.kind(uris) != .Array { return wrong("uris parameter is required and must be an array") }
@@ -152,6 +176,10 @@ pub fn push_result(mut to: std.bytes.Bytes, call: Call) needs { Chance, Artwork 
             .Ok(cards) => push_cards(mut to, cards),
             .Err(_) => push_result(mut to, wrong("No random numbers are available")),
         },
+        .Spread { index, reversals, images } => match (try draw(spread_places(index).len(), reversals)) {
+            .Ok(cards) => push_spread(mut to, index, cards, images),
+            .Err(_) => push_result(mut to, wrong("No random numbers are available")),
+        },
         .Fetch(wanted) => {
             to.push_str("{\"content\":[")
             let failed = false
@@ -159,20 +187,26 @@ pub fn push_result(mut to: std.bytes.Bytes, call: Call) needs { Chance, Artwork 
                 if i > 0 { to.push_byte(',') }
                 match wanted[i] {
                     .Wrong(why) => { failed = true; push_problem(mut to, why) },
-                    .Image(card) => match Artwork.png(card.file_name()) {
-                        .Ok(png) => {
-                            to.push_str("{\"type\":\"image\",\"data\":\"")
-                            let from = to.len()
-                            to.resize(from + std.enc.base64_encoded_len(png.len(), .Standard), 0)
-                            let _ = std.enc.base64_encode_into(png, .Standard, mut to.slice_mut(from, to.len()))
-                            to.push_str("\",\"mimeType\":\"image/png\"}")
-                        },
-                        .Err(why) => { failed = true; push_problem(mut to, why) },
-                    },
+                    .Image(card) => if !push_picture(mut to, card) { failed = true },
                 }
             }
             to.push_str(if failed { "],\"isError\":true}" } else { "]}" })
         },
+    }
+}
+
+/// Appends the picture of a card, or why there is none. Says whether there is one.
+priv fn push_picture(mut to: std.bytes.Bytes, card: Card) -> bool needs { Artwork } {
+    match Artwork.png(card.file_name()) {
+        .Ok(png) => {
+            to.push_str("{\"type\":\"image\",\"data\":\"")
+            let from = to.len()
+            to.resize(from + std.enc.base64_encoded_len(png.len(), .Standard), 0)
+            let _ = std.enc.base64_encode_into(png, .Standard, mut to.slice_mut(from, to.len()))
+            to.push_str("\",\"mimeType\":\"image/png\"}")
+            true
+        },
+        .Err(why) => { push_problem(mut to, why); false },
     }
 }
 
@@ -193,4 +227,28 @@ priv fn push_cards(mut to: std.bytes.Bytes, cards: Vec<Card>) {
     to.push_str("{\"content\":[{\"type\":\"text\",\"text\":")
     push_quoted(mut to, text)
     to.push_str("}]}")
+}
+
+/// A dealt spread: a list of its cards, then each card's place and name with its picture.
+priv fn push_spread(mut to: std.bytes.Bytes, index: u64, cards: Vec<Card>, images: bool) needs { Artwork } {
+    let places = spread_places(index)
+    let text = "{\n  \"spread\": \"${spread_name(index)}\",\n  \"cards\": ["
+    for i in 0..cards.len() {
+        let c = cards[i]
+        text.push("${if i == 0 { "" } else { "," }}\n    {\n      \"position\": \"${places[i]}\",\n      \"name\": \"${c.name()}\",\n      \"uri\": \"${c.uri()}\",\n      \"reversed\": ${c.reversed}\n    }")
+    }
+    text.push("\n  ]\n}")
+    to.push_str("{\"content\":[{\"type\":\"text\",\"text\":")
+    push_quoted(mut to, text)
+    to.push_byte('}')
+    let failed = false
+    if images {
+        for i in 0..cards.len() {
+            to.push_str(",{\"type\":\"text\",\"text\":")
+            push_quoted(mut to, "${places[i]}: ${cards[i].name()}")
+            to.push_str("},")
+            if !push_picture(mut to, cards[i]) { failed = true }
+        }
+    }
+    to.push_str(if failed { "],\"isError\":true}" } else { "]}" })
 }

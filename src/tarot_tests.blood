@@ -134,3 +134,60 @@ test "spoiled requests are read the same in one piece and in many" {
         }
     }
 }
+
+/// The reply to one tool call, read back.
+priv fn reply_to(tool: str, args: str) -> Doc needs { Chance, Artwork } fails { std.NotFound } {
+    let d = parse_json("{\"name\":\"$tool\",\"arguments\":$args}") ?? fail std.NotFound {}
+    let reply = std.bytes.Bytes.new()
+    push_result(mut reply, read_call(d, 0))
+    parse_json(reply.view_of()) ?? fail std.NotFound {}
+}
+
+priv fn parts_of(d: Doc, name: str) -> Vec<u64> fails { std.NotFound } { d.members(d.get(0, name) ?? fail std.NotFound {}) }
+
+priv fn text_in(d: Doc, i: u64, name: str) -> str { if d.get(i, name) is .Some(v) { std.text.from_utf8_lossy(d.text_of(v)) } else { "" } }
+
+test "every spread names its places and shows its cards" {
+    provide { std.sys.Host } { provide { SystemChance } { provide { FolderArtwork("assets/images") } {
+        for (i, size) in [(0u64, 1u64), (1, 3), (2, 3), (3, 3), (4, 5), (5, 7), (6, 10)] {
+            let r = reply_to("draw_spread", "{\"spread\":\"${spread_name(i)}\"}")?
+            assert r.get(0, "isError") is .None
+            let content = parts_of(r, "content")?
+            assert content.len() == 1 + 2 * size
+            let list = parse_json(text_in(r, content[0], "text")) ?? fail std.NotFound {}
+            assert text_in(list, 0, "spread") == spread_name(i)
+            let cards = parts_of(list, "cards")?
+            assert cards.len() == size
+            for k in 0..size {
+                let place = text_in(list, cards[k], "position")
+                assert place == spread_places(i)[k]
+                assert text_in(r, content[1 + 2 * k], "text") == "$place: ${text_in(list, cards[k], "name")}"
+                // The picture is the one of the card that the list names.
+                let card = card_of_uri(std.bytes.of_str(text_in(list, cards[k], "uri"))) ?? fail std.NotFound {}
+                let png = Artwork.png(card.file_name()).ok() ?? []
+                assert text_in(r, content[2 + 2 * k], "data") == std.enc.base64_str(png, .Standard)
+                assert text_in(r, content[2 + 2 * k], "mimeType") == "image/png"
+            }
+        }
+    } } }
+}
+
+test "spreads without pictures, without reversals, and wrong ones" {
+    let state = std.cell.Cell.new(3u64)
+    provide { SeededChance(state) } { provide { NoArtwork } {
+        let r = reply_to("draw_spread", "{\"spread\":\"celtic_cross\",\"images\":false,\"reversals\":false}")?
+        let content = parts_of(r, "content")?
+        assert content.len() == 1 && !text_in(r, content[0], "text").contains("(reversed)") && r.get(0, "isError") is .None
+        assert reply_to("draw_spread", "{\"spread\":\"single_card\"}")?.get(0, "isError") is .Some(_)
+        for (args, want) in [("{}", "Error: spread parameter is required."), ("{\"spread\":3}", "Error: spread must be a string."), ("{\"spread\":\"x\\\"y\"}", "Error: Unknown spread: x\"y.")] {
+            let e = reply_to("draw_spread", args)?
+            assert e.get(0, "isError") is .Some(_)
+            assert text_in(e, parts_of(e, "content")?[0], "text") == "$want Choose one of: single_card, past_present_future, situation_action_outcome, mind_body_spirit, relationship, horseshoe, celtic_cross."
+        }
+        let whole = ""
+        for part in TOOL_LIST { whole.push(part) }
+        let tools = parse_json(whole) ?? fail std.NotFound {}
+        assert parts_of(tools, "tools")?.len() == 4
+        for (name, _) in SPREADS { assert whole.contains("\"$name\"") }
+    } }
+}

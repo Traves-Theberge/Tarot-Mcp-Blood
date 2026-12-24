@@ -1,0 +1,31 @@
+/// The spreads that can be dealt in one go: what each is called and what its places stand for.
+namespace tarot
+
+/// Each name with its places in the order they are dealt, separated by bars.
+const SPREADS: [(str, str); 7] = [
+    ("single_card", "The card"),
+    ("past_present_future", "Past|Present|Future"),
+    ("situation_action_outcome", "Situation|Action|Outcome"),
+    ("mind_body_spirit", "Mind|Body|Spirit"),
+    ("relationship", "You|The other person|The connection|The challenge|Where it may lead"),
+    ("horseshoe", "Past|Present|Hidden influences|Obstacles|Surroundings|Advice|Outcome"),
+    ("celtic_cross", "Present|Challenge|Foundation|Recent past|Possible outcome|Near future|Self|Surroundings|Hopes and fears|Outcome"),
+]
+
+/// The names of all spreads, for messages.
+pub fn spread_names() -> str {
+    let names: Vec<str> = []
+    for (name, _) in SPREADS { names.push(name.clone()) }
+    std.text.join(names, ", ")
+}
+
+/// Which spread has this name.
+pub fn find_spread(name: [u8]) -> Option<u64> {
+    for i in 0..SPREADS.len() { if std.bytes.eq(name, SPREADS[i].0) { return .Some(i) } }
+    .None
+}
+
+pub fn spread_name(i: u64) -> str { SPREADS[i].0.clone() }
+
+/// What the places of a spread stand for.
+pub fn spread_places(i: u64) -> Vec<str> { SPREADS[i].1.split("|") }
