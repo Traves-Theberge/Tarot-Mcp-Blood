@@ -4,51 +4,47 @@
 
 # Tarot MCP in Blood
 
-**Give your AI a real tarot deck.**
+**A complete tarot deck for your AI.**
 
-A Model Context Protocol server that shuffles, deals and shows all 78 Rider–Waite–Smith cards,
-upright and reversed. One 0.8 MB program, written in Blood. No runtime, no dependencies.
+Shuffle it, draw from it, lay out spreads, look up any card, and see the artwork.<br>
+A Model Context Protocol server in one 0.8 MB program, written in Blood.
 
-[Quick start](#quick-start) · [Connect it](#connect-it) · [Spreads](#spreads) · [Tools](#tools) · [Docker](#docker) · [Development](#development)
+[What's in it](#whats-in-it) · [Quick start](#quick-start) · [Connect it](#connect-it) · [Tools](#tools) · [Docker](#docker) · [Configuration](#configuration) · [Development](#development)
+
+<br>
+
+<img src="assets/images/major_arcana_fool.png" width="104" alt="The Fool">
+<img src="assets/images/major_arcana_priestess.png" width="104" alt="The High Priestess">
+<img src="assets/images/minor_arcana_cups_ace.png" width="104" alt="Ace of Cups">
+<img src="assets/images/minor_arcana_swords_queen.png" width="104" alt="Queen of Swords">
+<img src="assets/images/major_arcana_star.png" width="104" alt="The Star">
+<img src="assets/images/major_arcana_world.png" width="104" alt="The World">
 
 </div>
 
 ---
 
-> **You:** Deal me a Celtic Cross.
+## What's in it
 
-<table>
-<tr>
-<td align="center" valign="top"><img src="assets/images/minor_arcana_pentacles_3.png" width="130" alt="Three of Pentacles"><br><sub><b>Present</b><br>Three of Pentacles</sub></td>
-<td align="center" valign="top"><img src="assets/images/minor_arcana_wands_8_reversed.png" width="130" alt="Eight of Wands (reversed)"><br><sub><b>Challenge</b><br>Eight of Wands (reversed)</sub></td>
-<td align="center" valign="top"><img src="assets/images/minor_arcana_wands_2_reversed.png" width="130" alt="Two of Wands (reversed)"><br><sub><b>Foundation</b><br>Two of Wands (reversed)</sub></td>
-<td align="center" valign="top"><img src="assets/images/minor_arcana_pentacles_9_reversed.png" width="130" alt="Nine of Pentacles (reversed)"><br><sub><b>Recent past</b><br>Nine of Pentacles (reversed)</sub></td>
-<td align="center" valign="top"><img src="assets/images/major_arcana_hanged_reversed.png" width="130" alt="The Hanged Man (reversed)"><br><sub><b>Possible outcome</b><br>The Hanged Man (reversed)</sub></td>
-</tr>
-<tr>
-<td align="center" valign="top"><img src="assets/images/major_arcana_fortune_reversed.png" width="130" alt="Wheel of Fortune (reversed)"><br><sub><b>Near future</b><br>Wheel of Fortune (reversed)</sub></td>
-<td align="center" valign="top"><img src="assets/images/minor_arcana_cups_6_reversed.png" width="130" alt="Six of Cups (reversed)"><br><sub><b>Self</b><br>Six of Cups (reversed)</sub></td>
-<td align="center" valign="top"><img src="assets/images/minor_arcana_cups_9_reversed.png" width="130" alt="Nine of Cups (reversed)"><br><sub><b>Surroundings</b><br>Nine of Cups (reversed)</sub></td>
-<td align="center" valign="top"><img src="assets/images/minor_arcana_swords_3.png" width="130" alt="Three of Swords"><br><sub><b>Hopes and fears</b><br>Three of Swords</sub></td>
-<td align="center" valign="top"><img src="assets/images/major_arcana_moon.png" width="130" alt="The Moon"><br><sub><b>Outcome</b><br>The Moon</sub></td>
-</tr>
-</table>
+**The whole deck.** All 78 Rider–Waite–Smith cards, 22 Major and 56 Minor Arcana. Each has a name, an address of its own and its original artwork, both upright and reversed: 156 pictures in all.
 
-One request, one reply: ten cards, their positions, and the pictures. The server holds no opinions about what they mean. That belongs to whoever is reading.
+**Four tools** for the AI to use:
 
-## What it does
+| Ask your AI | Tool | What comes back |
+| --- | --- | --- |
+| *"Draw me five cards."* | [`draw_cards`](#draw_cards) | Any number of cards from a fresh shuffle |
+| *"Lay out a horseshoe spread."* | [`draw_spread`](#draw_spread) | One of seven spreads, with positions and pictures |
+| *"Show me the Queen of Swords."* | [`fetch_images`](#fetch_images) | The artwork of up to 10 cards |
+| *"Which cards are in the deck?"* | [`get_full_deck`](#get_full_deck) | All 78 cards with their names and addresses |
 
-| Tool | What it gives you |
-| --- | --- |
-| **`draw_spread`** | A named spread, from one card to a Celtic Cross, with every picture |
-| **`draw_cards`** | Any number of cards from a freshly shuffled deck |
-| **`fetch_images`** | The artwork of up to 10 cards |
-| **`get_full_deck`** | All 78 cards, for looking one up by name |
+**Two ways to connect.** Over stdio, your AI client starts the program itself. Over HTTP, it runs as a service that several clients can share, with a health check and protection against DNS rebinding.
 
-- **Fair:** the deck is shuffled afresh for every draw, with the system's cryptographic random source.
-- **Reversals are real:** a reversed card has its own name, URI and upside-down picture.
-- **Small and quick:** it answers within milliseconds and rests at about 2 MB of memory.
-- **Private:** it runs on your computer, needs no account and keeps nothing.
+**Made to be trusted**
+
+- Every draw is a fair shuffle from the system's cryptographic random source.
+- It runs on your computer, needs no account and keeps nothing.
+- It starts and answers in about 5 ms, and rests at about 2 MB of memory.
+- It holds no opinions: it deals the cards, and what they mean belongs to whoever is reading.
 
 ---
 
@@ -121,7 +117,37 @@ MCP_TRANSPORT=http out/tarot
 
 ---
 
-## Spreads
+## Tools
+
+### `draw_cards`
+
+Draws cards from a freshly shuffled deck.
+
+| Parameter | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `count` | integer, 1–78 | `1` | Anything else is refused |
+| `reversals` | boolean | `true` | Whether cards can fall reversed, at even odds |
+
+```jsonc
+// draw_cards({ "count": 3 })
+[
+  { "name": "The Tower (reversed)", "uri": "tarot://card/major/16/reversed", "reversed": true },
+  { "name": "Three of Cups",        "uri": "tarot://card/minor/cups/3",      "reversed": false },
+  { "name": "Ace of Wands",         "uri": "tarot://card/minor/wands/ace",   "reversed": false }
+]
+```
+
+Draw everything you need in **one call**: every call shuffles the full deck, so three calls can deal the same card twice.
+
+### `draw_spread`
+
+Deals a named spread and shows it: a list of the cards, then each card's position and name with its picture.
+
+| Parameter | Type | Default | Notes |
+| --- | --- | --- | --- |
+| `spread` | string | required | One of the names below |
+| `reversals` | boolean | `true` | Whether cards can fall reversed, at even odds |
+| `images` | boolean | `true` | `false` leaves out the pictures, for a much smaller reply |
 
 | Name | Cards | Positions |
 | --- | :---: | --- |
@@ -133,54 +159,30 @@ MCP_TRANSPORT=http out/tarot
 | `horseshoe` | 7 | Past · Present · Hidden influences · Obstacles · Surroundings · Advice · Outcome |
 | `celtic_cross` | 10 | Present · Challenge · Foundation · Recent past · Possible outcome · Near future · Self · Surroundings · Hopes and fears · Outcome |
 
-For any other layout, use `draw_cards` with the number you need and pass the URIs to `fetch_images`.
 
-## Tools
-
-### `draw_spread`
-
-| Parameter | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `spread` | string | required | One of the names above |
-| `reversals` | boolean | `true` | Whether cards can fall reversed, at even odds |
-| `images` | boolean | `true` | `false` leaves out the pictures, for a much smaller reply |
-
-The reply starts with a list of the cards. After it, each card's position and name come right before its picture.
-
-```jsonc
-// draw_spread({ "spread": "past_present_future" })
-{
-  "spread": "past_present_future",
-  "cards": [
-    { "position": "Past",    "name": "Two of Cups",                "uri": "tarot://card/minor/cups/2",            "reversed": false },
-    { "position": "Present", "name": "Three of Swords (reversed)", "uri": "tarot://card/minor/swords/3/reversed", "reversed": true },
-    { "position": "Future",  "name": "Temperance",                 "uri": "tarot://card/major/14",                "reversed": false }
-  ]
-}
-```
-
-### `draw_cards`
-
-| Parameter | Type | Default | Notes |
-| --- | --- | --- | --- |
-| `count` | integer, 1–78 | `1` | Anything else is refused |
-| `reversals` | boolean | `true` | Whether cards can fall reversed, at even odds |
-
-Returns names and URIs. Draw everything you need in **one call**: every call shuffles the full deck, so three calls can deal the same card twice.
+<table>
+<tr>
+<td align="center" valign="top"><img src="assets/images/minor_arcana_cups_2.png" width="120" alt="Two of Cups"><br><sub><b>Past</b><br>Two of Cups</sub></td>
+<td align="center" valign="top"><img src="assets/images/minor_arcana_swords_3_reversed.png" width="120" alt="Three of Swords (reversed)"><br><sub><b>Present</b><br>Three of Swords (reversed)</sub></td>
+<td align="center" valign="top"><img src="assets/images/major_arcana_temperance.png" width="120" alt="Temperance"><br><sub><b>Future</b><br>Temperance</sub></td>
+</tr>
+</table>
 
 ### `fetch_images`
 
+Returns the artwork of cards as PNG pictures.
+
 | Parameter | Type | Notes |
 | --- | --- | --- |
-| `uris` | string[], 1–10 | URIs exactly as another tool returned them |
+| `uris` | string[], 1–10 | Card addresses exactly as another tool returned them |
 
-If one URI fails, the other pictures still come back, with the problem as text beside them and `isError` set.
+If one address fails, the other pictures still come back, with the problem as text beside them and `isError` set.
 
 ### `get_full_deck`
 
-No parameters. Returns all 78 cards, upright.
+Lists all 78 cards, upright, with their names and addresses. It takes no parameters.
 
-### Card URIs
+### Card addresses
 
 ```
 tarot://card/major/{0-21}             tarot://card/major/0
