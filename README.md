@@ -77,8 +77,10 @@ The program finds `assets/images` beside itself or in any folder above it, so `o
 <summary><b>Windows client, server in WSL</b></summary>
 
 ```json
-{ "mcpServers": { "tarot": { "command": "wsl.exe", "args": ["/path/to/Tarot-Mcp-Blood/out/tarot"] } } }
+{ "mcpServers": { "tarot": { "command": "wsl.exe", "args": ["-d", "Ubuntu", "-e", "/path/to/Tarot-Mcp-Blood/out/tarot"] } } }
 ```
+
+Put the name of your own distribution in place of `Ubuntu`; `wsl -l` lists them.
 
 </details>
 
