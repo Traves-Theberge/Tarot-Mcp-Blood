@@ -1,6 +1,8 @@
 <div align="center">
 
-# 🔮 Tarot MCP in Blood
+<img src="assets/logo.png" width="340" alt="Tarot MCP: a tarot card with a red gem in the shape of a drop of blood">
+
+# Tarot MCP in Blood
 
 **A Model Context Protocol server that deals tarot cards: names, URIs, and the artwork to go with them.**
 
