@@ -1,7 +1,0 @@
-/// Compares a Tarot MCP server with the recorded replies of the TypeScript one.
-Package {
-    name: "tarot-parity"
-    src: "src"
-    entry: "parity.main"
-    toolchain: "0.0.21"
-}

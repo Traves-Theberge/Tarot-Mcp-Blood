@@ -11,7 +11,7 @@ priv fn drawn_names(seed: u64, count: u64, reversals: bool) -> str {
     }
 }
 
-test "a seed draws what it does in the reference" {
+test "a seed always draws the same cards" {
     assert drawn_names(38474, 5, false) == "Knight of Wands, King of Cups, Five of Pentacles, Temperance, Five of Cups"
     assert drawn_names(7, 40, true).contains("(reversed)") && !drawn_names(7, 78, false).contains("(reversed)")
     assert drawn_names(1, 5, false) != drawn_names(2, 5, false)

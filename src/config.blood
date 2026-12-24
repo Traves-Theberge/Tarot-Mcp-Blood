@@ -8,7 +8,7 @@ pub enum Config { Stdio, Http(HttpConfig) }
 /// A setting that can't be used, and why.
 pub struct ConfigError { pub message: str }
 
-/// Reads the settings that `var` gives.
+/// Reads the settings, and says what is wrong with them.
 pub fn read_config() -> Config needs { std.sys.Env } fails { ConfigError } {
     let transport = std.text.lower(js_trim(setting("MCP_TRANSPORT") ?? "stdio"))
     if transport == "stdio" { return .Stdio }

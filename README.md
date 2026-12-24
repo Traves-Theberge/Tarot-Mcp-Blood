@@ -50,7 +50,17 @@ A Model Context Protocol server in one 0.8 MB program, written in Blood.
 
 ## Quick start
 
-You need **Blood 0.0.21** on Linux, or in WSL on Windows. On Windows, clone onto the Linux disk: Blood does not work on `/mnt/c`.
+**With Docker**, nothing else to install:
+
+```bash
+git clone https://github.com/Traves-Theberge/Tarot-Mcp-Blood.git
+cd Tarot-Mcp-Blood
+docker compose up -d
+```
+
+The first run compiles the server, which takes a few minutes. It then answers at `http://127.0.0.1:8787/mcp`, reachable from your computer only.
+
+**From source**, with Blood 0.0.21 on Linux, or in WSL on Windows:
 
 ```bash
 git clone https://github.com/Traves-Theberge/Tarot-Mcp-Blood.git
@@ -58,19 +68,27 @@ cd Tarot-Mcp-Blood
 blood build tarot.main -o out/tarot
 ```
 
-The program finds `assets/images` beside itself or in any folder above it, so `out/tarot` can be started from anywhere. To install it elsewhere, copy `assets/images` along with it.
+In WSL, clone onto the Linux disk: Blood does not work on `/mnt/c`. The program finds `assets/images` beside itself or in any folder above it. To install it elsewhere, copy that folder along.
 
 ## Connect it
 
 **Claude Code**
 
 ```bash
+# the Docker service
+claude mcp add --scope user --transport http tarot http://127.0.0.1:8787/mcp
+
+# or the program you built
 claude mcp add --scope user tarot -- /path/to/Tarot-Mcp-Blood/out/tarot
 ```
 
-**Any other client that starts its servers**
+**Other clients**, in their MCP settings:
 
-```json
+```jsonc
+// the Docker service
+{ "mcpServers": { "tarot": { "type": "http", "url": "http://127.0.0.1:8787/mcp" } } }
+
+// or the program you built
 { "mcpServers": { "tarot": { "command": "/path/to/Tarot-Mcp-Blood/out/tarot" } } }
 ```
 
@@ -98,20 +116,18 @@ claude mcp add --scope user tarot -- wsl.exe -d Ubuntu -e /path/to/Tarot-Mcp-Blo
 { "mcpServers": { "tarot": { "command": "docker", "args": ["run", "-i", "--rm", "tarot-mcp-blood"] } } }
 ```
 
-`-i` is required: the messages travel over the container's standard input. [Build the image](#docker) first.
+`-i` is required: the messages travel over the container's standard input. Build the image first with `docker compose build`.
 
 </details>
 
 <details>
-<summary><b>Over HTTP</b>, as a service</summary>
+<summary><b>HTTP without Docker</b></summary>
 
 ```bash
 MCP_TRANSPORT=http out/tarot
 ```
 
-```json
-{ "mcpServers": { "tarot": { "type": "http", "url": "http://127.0.0.1:8787/mcp" } } }
-```
+The address is the same: `http://127.0.0.1:8787/mcp`.
 
 </details>
 
@@ -159,7 +175,6 @@ Deals a named spread and shows it: a list of the cards, then each card's positio
 | `horseshoe` | 7 | Past · Present · Hidden influences · Obstacles · Surroundings · Advice · Outcome |
 | `celtic_cross` | 10 | Present · Challenge · Foundation · Recent past · Possible outcome · Near future · Self · Surroundings · Hopes and fears · Outcome |
 
-
 <table>
 <tr>
 <td align="center" valign="top"><img src="assets/images/minor_arcana_cups_2.png" width="120" alt="Two of Cups"><br><sub><b>Past</b><br>Two of Cups</sub></td>
@@ -196,16 +211,19 @@ Suits are `wands`, `pentacles`, `swords` and `cups`. Values are `ace`, `2` to `1
 
 ## Docker
 
-The image contains only the program and the pictures, so the program has to be linked statically. That needs musl's libc: install `musl-dev`, or set `BLOOD_MUSL_SYSROOT` to a folder that has it.
+The Dockerfile compiles one static program and puts it in an empty image with the pictures: no shell, no system, no package manager. It is tested on 64-bit Intel and AMD; the steps for ARM are there but untested.
 
 ```bash
-blood build tarot.main --target x86_64-linux-musl -o out/tarot
-docker compose up -d --build
-curl http://127.0.0.1:8787/health
-# {"status":"ok","transport":"http","endpoint":"/mcp"}
+docker compose up -d                       # as a service, on 127.0.0.1:8787
+curl http://127.0.0.1:8787/health          # {"status":"ok","transport":"http","endpoint":"/mcp"}
+docker run -i --rm tarot-mcp-blood         # over stdio, for as long as a client is connected
 ```
 
-Compose publishes to `127.0.0.1` only, so nothing on the network can reach it. To use another port, set `TAROT_PORT` and add `MCP_ALLOWED_HOSTS` in `docker-compose.yml` to match.
+The service runs without root, with a read-only file system and no extra privileges, and Docker checks its health every 30 seconds. If port 8787 is taken, choose another and use it in the client's address too:
+
+```bash
+TAROT_PORT=9000 docker compose up -d
+```
 
 ## Configuration
 
@@ -221,73 +239,42 @@ Compose publishes to `127.0.0.1` only, so nothing on the network can reach it. T
 
 ---
 
-## Beside the TypeScript version
+## Limits
 
-This began as a rewrite of [Tarot-Mcp-Typescript](https://github.com/Traves-Theberge/Tarot-Mcp-Typescript) and still replaces it without changes on the client's side: the three original tools, their texts and errors, and the HTTP behaviour are the same, checked reply by reply. `draw_spread` is new here.
+The HTTP service protects itself from clients that ask for too much:
 
-| | Blood | Node |
-| --- | --- | --- |
-| Start, answer one message, exit | **5 ms** | 297 ms |
-| Memory of the running container | **2 MB** | 92 MB |
-| Peak memory, 200 requests for 10 pictures each | **5 MB** | 233 MB |
-| Image, compressed | **28.7 MB**, 28 MB of it pictures | 90.3 MB |
+| What | Limit |
+| --- | --- |
+| Size of a request | 10 MB, then it answers 413 |
+| Connections at once | 900; more wait their turn |
+| Requests waiting on one connection | 16 |
+| Input and unsent replies in memory | 64 MB in all, then new requests get 503 and pictures wait |
+| A client that takes nothing of its reply | disconnected after 30 seconds |
 
-<sub>Measured on one computer, in WSL and Docker.</sub>
-
-<details>
-<summary><b>All differences</b></summary>
-
-- `draw_spread` and `tarot --health` are new.
-- Cards are drawn with the system's cryptographic random source.
-- HTTP has limits: 10 MB for a body (413), 900 connections at once (more wait), 16 waiting requests on a connection, and 64 MB of input and unsent replies in all (new bodies then get 503, pictures wait). A client that takes nothing of a reply for 30 seconds is disconnected.
-- `MCP_HTTP_HOST` takes IP addresses and names from `/etc/hosts`. Other names are not looked up.
-- A failure to start is reported in one line, without a stack trace.
-- An invalid `count` made of lists nested about 3,000 deep may get the "Maximum call stack size exceeded" error slightly earlier.
-
-</details>
-
----
+`MCP_HTTP_HOST` takes IP addresses and names from `/etc/hosts`; other names are not looked up.
 
 ## Development
 
 ```
 src/
-├── cards/        The deck, names, URIs, fair draws and spreads
-├── mcp/          JSON, message checks, the protocol and the four tools
-├── transport/    stdio, HTTP and the health check
-├── config.blood  Settings from the environment
-└── main.blood    Entry point
-parity/           Compares a server with recordings of the TypeScript one
-├── golden/       The recordings: 1,749 cases
-└── src/
-assets/images/    156 pictures: 78 cards, both ways up
+├── cards/              The deck, names, addresses, fair draws and spreads
+├── mcp/                JSON, message checks, the protocol and the four tools
+├── transport/          stdio, HTTP and the health check
+├── config.blood        Settings from the environment
+├── main.blood          Entry point
+└── tarot_tests.blood   Tests that span several parts
+assets/images/          156 pictures: 78 cards, both ways up
+Dockerfile              Compiles the server and packs it with the pictures
+docker-compose.yml      Runs it as a local service
 ```
 
 ```bash
 blood check && blood test && blood lint
 ```
 
-The comparison tool is a package of its own:
+The tests cover the deck, every spread and its pictures, the fairness of draws, settings, HTTP parsing, and thousands of randomly damaged messages.
 
-```bash
-(cd parity && blood build parity.main -o ../out/tarot-parity)
-out/tarot-parity check parity/golden stdio out/tarot    # also: http, config
-out/tarot-parity stress out/tarot                       # crowds of slow and vanishing clients
-```
-
-<details>
-<summary><b>Comparing on randomly damaged input</b></summary>
-
-With a built copy of the TypeScript server, both can be sent the same damaged messages. `7` is a seed: any number gives other cases.
-
-```bash
-out/tarot-parity record /tmp/spoiled spoiled-http-7 node /path/to/Tarot-Mcp-Typescript/dist/index.js
-out/tarot-parity check  /tmp/spoiled spoiled-http-7 out/tarot    # also: spoiled-stdio-7
-```
-
-</details>
-
-> Blood is pre-alpha, and this project is pinned to 0.0.21. Rerun the comparison before moving to another version.
+> Blood is pre-alpha, and this project is pinned to 0.0.21.
 
 ## License
 

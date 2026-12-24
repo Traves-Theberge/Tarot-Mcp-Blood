@@ -1,4 +1,4 @@
-/// The checks that the reference makes of a message, and the reports of what is wrong with one.
+/// The checks of incoming messages, and the reports of what is wrong with one.
 namespace tarot
 
 /// Problems found so far, as the text of a JSON array, and the path of the value being checked, each step as JSON.

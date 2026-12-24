@@ -71,7 +71,7 @@ priv fn id_text(d: Doc, i: u64) -> str {
     out.into_str_lossy()
 }
 
-/// The id in a well-formed cancellation. The reference overlooks the ids 0 and "".
+/// The id in a well-formed cancellation. The ids 0 and "" are overlooked.
 priv fn cancelled_id(d: Doc, params: u64) -> Option<str> {
     if d.get(params, "reason") is .Some(r) { if d.kind(r) != .Text { return .None } }
     let i = d.get(params, "requestId") ?? return .None

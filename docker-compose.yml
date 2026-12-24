@@ -12,9 +12,8 @@ services:
       MCP_HTTP_HOST: 0.0.0.0
       MCP_HTTP_PORT: "8787"
       MCP_HTTP_PATH: /mcp
-      # Host header allowlist. The default covers loopback on MCP_HTTP_PORT, which matches the published port below.
-      # If you publish on a different host port, set this to what clients will send, e.g.
-      # MCP_ALLOWED_HOSTS: "127.0.0.1:9000,localhost:9000"
+      # The Host headers to accept: the published address, whichever port it is on.
+      MCP_ALLOWED_HOSTS: "127.0.0.1:${TAROT_PORT:-8787},localhost:${TAROT_PORT:-8787}"
     ports:
       # Loopback only: nothing on the network can reach this.
       - "127.0.0.1:${TAROT_PORT:-8787}:8787"

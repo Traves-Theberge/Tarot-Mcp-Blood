@@ -34,7 +34,7 @@ pub fn draw(count: u64, reversals: bool) -> Vec<Card> needs { Chance } fails { s
     deck
 }
 
-/// The generator of the reference's tests, which gives the same choices for the same seed.
+/// A small generator for tests, which gives the same choices for the same seed.
 layer SeededChance(state: view std.cell.Cell<u64>): Chance {
     fn below(n: u64) -> u64 {
         let next = (state.get() * 1664525 + 1013904223) % 4294967296

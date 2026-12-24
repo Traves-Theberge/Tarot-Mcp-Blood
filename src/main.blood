@@ -7,10 +7,14 @@ pub fn main() -> u8 {
         provide { SystemChance } {
             provide { FolderArtwork(move folder) } {
                 try {
+                    let asks_health = std.sys.Env.arg(0) == .Some("--health")
                     match read_config()? {
-                        .Stdio => serve_stdio()?,
+                        .Stdio => {
+                            if asks_health { fail ConfigError { message: "--health needs MCP_TRANSPORT=http." } }
+                            serve_stdio()?
+                        },
                         .Http(config) => {
-                            if std.sys.Env.arg(0) == .Some("--health") { return if is_healthy(config) { 0 } else { 1 } }
+                            if asks_health { return if is_healthy(config) { 0 } else { 1 } }
                             serve_http(config)?
                         },
                     }

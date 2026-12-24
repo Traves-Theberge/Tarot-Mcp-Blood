@@ -1,4 +1,4 @@
-/// Reads HTTP requests from the bytes of a connection, as strictly as the reference's runtime does.
+/// Reads HTTP requests from the bytes of a connection, and refuses whatever is not strictly HTTP.
 namespace tarot
 
 /// The most that a request's URL and headers may add up to, spaces and line ends aside.
@@ -187,7 +187,7 @@ pub fn HttpReader.next(mut r: HttpReader) -> Step {
             },
             .Finished => {
                 r.phase = if r.stays { Phase.Start } else { Phase.Over }
-                // What follows in the same piece would be another protocol, which the reference overlooks.
+                // What follows in the same piece would be another protocol, so it is dropped.
                 if r.has_upgrade && r.says_upgrade { r.input.clear() }
                 let body = std.mem.replace<std.bytes.Bytes>(mut r.body, std.bytes.Bytes.new())
                 return Step.End(body.into_vec())

@@ -1,4 +1,4 @@
-/// The Tarot MCP server. Its comparison tool is the package in `parity/`.
+/// The Tarot MCP server.
 Package {
     name: "tarot"
     src: "src"
